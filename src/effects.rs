@@ -6,8 +6,15 @@
 #[serde(rename_all = "camelCase")]
 pub struct PitchSettings {
     pub on: bool,
-    /// Hundredths of a semitone. The app offers -300 to +300; the shifter is good for an octave each way.
+    /// Hundredths of a semitone. The mic takes -100 to +100 (`in_range`); the shifter is good for an octave each way.
     pub cents: f32,
+}
+
+impl PitchSettings {
+    /// Held to what the app offers: PITCH_LIMITS in store.ts holds the same numbers.
+    pub fn in_range(self) -> Self {
+        PitchSettings { cents: self.cents.clamp(-100.0, 100.0), ..self }
+    }
 }
 
 const MIN_LAG: usize = 120; // 400 Hz: no voice's period is shorter than it needs to be
@@ -347,6 +354,13 @@ mod tests {
             println!("{semitones:+} semitones: {:.1} ms on average, {:.1} ms at most", sum / (RATE * 2) as f64 / 48.0, most / 48.0);
             assert!(most < 26.0 * 48.0, "{semitones}: {most}");
         }
+    }
+
+    #[test]
+    fn the_mic_takes_only_the_range_the_app_offers() {
+        let held = [-300.0, -100.0, -50.0, 100.0, 300.0].map(|cents| PitchSettings { on: true, cents }.in_range());
+        assert_eq!(held.map(|s| s.cents), [-100.0, -100.0, -50.0, 100.0, 100.0]);
+        assert!(held.iter().all(|s| s.on));
     }
 
     #[test]

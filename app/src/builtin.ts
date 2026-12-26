@@ -20,3 +20,12 @@ export const BUILTIN: NamedPreset[] = [
   // Ears lose bass and treble first at low volume; this puts some back.
   { name: "Late night", about: "fuller at low volume", preset: { preampDb: -4, bands: [ls(80, 4), pk(1000, -1, 0.8), hs(8000, 3)] } },
 ];
+
+/** The mic's own: for the voice going out. No preamp: Mic volume stands in for it. Nobody has checked the numbers by ear yet. */
+export const MIC_BUILTIN: NamedPreset[] = [
+  { name: "Clear voice", about: "less rumble, clearer words", preset: { preampDb: 0, bands: [ls(100, -6), pk(300, -2.5, 1), pk(3200, 3, 1)] } },
+  { name: "Broadcast", about: "fuller, closer", preset: { preampDb: 0, bands: [ls(120, 3), pk(300, -2, 1), pk(4000, 2, 1)] } },
+  { name: "Less boomy", about: "thins out a close mic", preset: { preampDb: 0, bands: [ls(120, -3), pk(250, -4, 1)] } },
+  { name: "Less nasal", about: "softer around 1 kHz", preset: { preampDb: 0, bands: [pk(900, -3.5, 1.2), pk(3000, 1.5, 1)] } },
+  { name: "Softer S", about: "less hiss on S and T", preset: { preampDb: 0, bands: [pk(6500, -4, 2)] } },
+];

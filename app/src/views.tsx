@@ -11,7 +11,7 @@ import type { Battery, BatteryAlerts } from "./headset";
 import type { ExtraChannel } from "./devices";
 import { EAR_BANDS, REFERENCE_DB, answer, earPreset, startEar } from "./eartest";
 import type { EarAnswer, EarPoint } from "./eartest";
-import { COMPRESSOR_LIMITS, DEFAULT_COMPRESSOR, DEFAULT_PITCH, exportSettings, freeName, importSettings, reservedName, settingsSummary } from "./store";
+import { COMPRESSOR_LIMITS, DEFAULT_COMPRESSOR, DEFAULT_PITCH, PITCH_LIMITS, exportSettings, freeName, importSettings, reservedName, settingsSummary } from "./store";
 import { CLIP_DB, SOFTEN_DEFAULT, STEPS, correct, curve, outOfOrder, quietLevel, overNow, soften, softenAt, softenLabel, softenPercent, toDb, tune, voiceLevel, volumeBelow } from "./micsetup";
 import type { Levels, Over, Soften, Tuned } from "./micsetup";
 import type { Correction, Fader, NamedPreset, Saved, SavedChannel, SavedMic, SavedOutput } from "./store";
@@ -425,8 +425,7 @@ export function Equalizer(p: {
   onUndo: (() => void) | null;
   /** The channel is muted in the Mixer, which this page would otherwise not show. */
   muted?: { label: string; unmute(): void };
-  /** Without it (the mic EQ) there is nothing to browse. */
-  onBrowsePresets?(): void;
+  onBrowsePresets(): void;
   /** Loud plays presets without their negative preamp. Left out for the mic, which has no such switch. */
   loud?: boolean;
   onLoud?(): void;
@@ -518,11 +517,9 @@ export function Equalizer(p: {
         {preset.bands.length === 0 && !morphing && (
           <p className="graph-empty">
             <span className="cap">Flat · double-click the graph to add a band</span>
-            {p.onBrowsePresets && (
-              <button className="link" onClick={p.onBrowsePresets}>
-                Choose a preset
-              </button>
-            )}
+            <button className="link" onClick={p.onBrowsePresets}>
+              Choose a preset
+            </button>
           </p>
         )}
       </div>
@@ -649,8 +646,7 @@ export function Equalizer(p: {
             </button>
           </p>
         ) : over ? (
-          <p className="notice">
-            The sound peaked {formatDb(over.db)} above full scale. The limiter catches it, but loud passages will sound squashed.
+          <OverNotice what="The sound" db={over.db} sounds="squashed">
             {!over.eq ? (
               ` The EQ isn't the main reason: lower ${p.compressor?.settings.on && p.compressor.settings.makeupDb > 0 ? "Boost below or " : ""}a channel's volume in the Mixer.`
             ) : lowerPreamp! < preset.preampDb && (
@@ -658,7 +654,7 @@ export function Equalizer(p: {
                 Lower preamp to {formatDb(lowerPreamp!)}
               </button>
             )}
-          </p>
+          </OverNotice>
         ) : p.onLoud && !p.loud && preset.preampDb <= -1 && peak <= 0.05 ? (
           <p className="hint eq-level">
             Plays {formatDb(-preset.preampDb).replace(/^\+/, "")} quieter so the boosts don't distort. Turn your volume up, or{" "}
@@ -670,14 +666,13 @@ export function Equalizer(p: {
         ) : p.volume ? (
           // Measured, not read off the curve: a voice is far below full scale, and the compressor is before the bands.
           p.volume.over > 0 && (
-            <p className="notice">
-              Your voice peaked {formatDb(p.volume.over)} above full scale. The limiter catches it, but loud passages will sound distorted.
+            <OverNotice what="Your voice" db={p.volume.over} sounds="distorted">
               {p.volume.db > -12 && (
                 <button className="link" onClick={() => p.volume!.onChange(volumeBelow(p.volume!.db, p.volume!.over))}>
                   Lower Mic volume to {formatMicVolume(volumeBelow(p.volume.db, p.volume.over))}
                 </button>
               )}
-            </p>
+            </OverNotice>
           )
         ) : null}
       </div>
@@ -702,12 +697,21 @@ export function Equalizer(p: {
   );
 }
 
+/** Something went over full scale before its limiter, by `db`. The mic's limiter bends the peaks (distorted), the output's turns the moment down (squashed). In it: what to do about it. */
+function OverNotice(p: { what: string; db: number; sounds: "distorted" | "squashed"; children: React.ReactNode }) {
+  return (
+    <p className="notice">
+      {p.what} peaked {formatDb(p.db)} above full scale. The limiter catches it, but loud passages will sound {p.sounds}.{p.children}
+    </p>
+  );
+}
+
 /**
- * The channel's presets, opened from its toolbar: pick one, save the current sound, import, copy.
+ * A channel's presets or the mic's, opened from its toolbar: pick one, save the current sound, import, copy.
  * A popover rather than a page, so choosing a sound never takes you away from the curve it changes.
  */
 export function PresetPicker(p: {
-  /** The channel it belongs to. */
+  /** The channel it belongs to, or the mic. */
   label: string;
   /** In a Mixer strip: a plain button there, and a menu that floats over the strips. */
   strip: boolean;
@@ -726,15 +730,19 @@ export function PresetPicker(p: {
   /** The preset just deleted or replaced. `onLost(true)` brings it back, `onLost(false)` lets it go. */
   lost: { text: string } | null;
   onLost(back: boolean): void;
-  onDevices(): void;
-  /** The output that is playing and the preset this channel loads whenever it plays. Null: audio is stopped. */
-  device: { name: string; rule: string | null } | null;
-  onRule(name: string | null): void;
-  /** The apps on this channel: the open ones (null: audio is stopped), and app and preset of each rule. */
-  apps: { open: string[] | null; rules: [app: string, preset: string][] };
-  onAppRule(app: string, name: string | null): void;
-  onCompare(a: NamedPreset, b: NamedPreset): void;
+  /** What only a channel's presets can do. Left out for the mic. */
+  channel?: {
+    onDevices(): void;
+    /** The output that is playing and the preset this channel loads whenever it plays. Null: audio is stopped. */
+    device: { name: string; rule: string | null } | null;
+    onRule(name: string | null): void;
+    /** The apps on this channel: the open ones (null: audio is stopped), and app and preset of each rule. */
+    apps: { open: string[] | null; rules: [app: string, preset: string][] };
+    onAppRule(app: string, name: string | null): void;
+    onCompare(a: NamedPreset, b: NamedPreset): void;
+  };
 }) {
+  const { channel } = p;
   const [name, setName] = useState("");
   const all: NamedPreset[] = [{ name: "Flat", preset: { preampDb: 0, bands: [] } }, ...p.builtin, ...p.library];
   const firstPick = all.find((n) => n.name === p.current.replace(/ \(edited\)$/, ""))?.name ?? "Flat";
@@ -782,7 +790,7 @@ export function PresetPicker(p: {
     };
   }, [p.open]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const taken = reservedName(name.trim());
+  const taken = reservedName(name.trim(), p.builtin);
   // "hd600 WARM" is the one they already have, not a second preset beside it.
   const existing = p.library.find((n) => n.name.toLowerCase() === name.trim().toLowerCase());
   const base = p.current.replace(/ \(edited\)$/, "");
@@ -790,7 +798,7 @@ export function PresetPicker(p: {
   const flat = p.current === "Flat";
   /** What is loaded is a preset as it was saved, so a rule can name it. */
   const saved = p.current === base && (flat || [...p.builtin, ...p.library].some((n) => n.name === base));
-  const addable = (p.apps.open ?? []).filter((name) => !p.apps.rules.some(([ruled, preset]) => ruled === name && preset === base));
+  const addable = (channel?.apps.open ?? []).filter((name) => !channel!.apps.rules.some(([ruled, preset]) => ruled === name && preset === base));
   const onFlat = p.current.replace(/ \(edited\)$/, "") === "Flat";
   const row = (named: NamedPreset, removable: boolean) => {
     const current = p.current.replace(/ \(edited\)$/, "") === named.name;
@@ -869,7 +877,7 @@ export function PresetPicker(p: {
               setName("");
             }}
           >
-            <input className="text" placeholder={editedOwn ? "Or save it under a new name" : "Name the current sound"} maxLength={60} value={name} onChange={(e) => setName(e.target.value)} aria-label="Preset name" />
+            <input className="text" placeholder={editedOwn ? "Or save it under a new name" : `Name the current ${channel ? "sound" : "EQ"}`} maxLength={60} value={name} onChange={(e) => setName(e.target.value)} aria-label="Preset name" />
             <button className="button" disabled={!name.trim() || taken}>
               {existing ? "Replace" : "Save"}
             </button>
@@ -881,17 +889,20 @@ export function PresetPicker(p: {
           )}
           {taken && (
             <p className="hint" role="status">
-              That name belongs to a built-in preset. Add a word, like “{freeName(p.library, `My ${name.trim().replace(/ \(edited\)$/, "")}`)}”.
+              That name belongs to a built-in preset. Add a word, like “{freeName(p.library, `My ${name.trim().replace(/ \(edited\)$/, "")}`, p.builtin)}”.
             </p>
           )}
+          {!channel && <p className="hint">Only the EQ. Volume, noise removal, pitch and the compressor stay as they are.</p>}
+          {channel && (
+          <>
           <h3 className="cap">When an app opens</h3>
-          {p.apps.rules.length > 0 && (
+          {channel.apps.rules.length > 0 && (
             <ul className="app-rules">
-              {p.apps.rules.map(([app, preset]) => (
+              {channel.apps.rules.map(([app, preset]) => (
                 <li key={app}>
                   <span className="row-title" title={app}>{app}</span>
                   <span className="row-detail" title={preset}>loads {preset}</span>
-                  <button type="button" className="icon-button is-danger" onClick={() => p.onAppRule(app, null)} aria-label={`Stop loading ${preset} for ${app}`} title="Stop loading it">
+                  <button type="button" className="icon-button is-danger" onClick={() => channel.onAppRule(app, null)} aria-label={`Stop loading ${preset} for ${app}`} title="Stop loading it">
                     <svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6" /></svg>
                   </button>
                 </li>
@@ -903,7 +914,7 @@ export function PresetPicker(p: {
               className="app-rule-form"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (addable.includes(app)) p.onAppRule(app, base);
+                if (addable.includes(app)) channel.onAppRule(app, base);
                 setApp("");
               }}
             >
@@ -923,31 +934,31 @@ export function PresetPicker(p: {
           <p className="hint">
             {!saved
               ? "Save this sound as a preset first: an app loads a saved preset."
-              : !p.apps.open
+              : !channel.apps.open
                 ? "Start audio to pick an app."
-                : addable.length > 0 || p.apps.rules.length > 0
+                : addable.length > 0 || channel.apps.rules.length > 0
                   ? `Closing the app brings back the sound ${p.label} had before.`
                   : `Open the game first. Apps on ${p.label} show up here once they make sound.`}
           </p>
           <h3 className="cap">On this device</h3>
-          {!p.device ? (
+          {!channel.device ? (
             <p className="hint">Start audio to give the device it plays on a preset of its own.</p>
           ) : (
             (() => {
-              const on = p.device.rule === base;
+              const on = channel.device.rule === base;
               return (
                 <>
                   <label className={`device-rule${!saved && !on ? " is-disabled" : ""}`}>
                     <span className="row-title">
-                      Load {base} whenever {p.device.name} plays
+                      Load {base} whenever {channel.device.name} plays
                     </span>
-                    <input type="checkbox" role="switch" className="switch" checked={on} disabled={!saved && !on} onChange={(e) => p.onRule(e.target.checked ? base : null)} />
+                    <input type="checkbox" role="switch" className="switch" checked={on} disabled={!saved && !on} onChange={(e) => channel.onRule(e.target.checked ? base : null)} />
                   </label>
                   <p className="hint">
-                    {p.device.rule && !on ? (
+                    {channel.device.rule && !on ? (
                       <>
-                        {p.device.name} loads {p.device.rule} now. Switching this on replaces it, or{" "}
-                        <button className="link" onClick={() => p.onRule(null)}>
+                        {channel.device.name} loads {channel.device.rule} now. Switching this on replaces it, or{" "}
+                        <button className="link" onClick={() => channel.onRule(null)}>
                           stop loading it
                         </button>
                         .
@@ -971,7 +982,7 @@ export function PresetPicker(p: {
             onSubmit={(e) => {
               e.preventDefault();
               const [a, b] = pair.map((n) => all.find((x) => x.name === n));
-              if (a && b && a !== b) p.onCompare(a, b);
+              if (a && b && a !== b) channel.onCompare(a, b);
             }}
           >
             {[0, 1].map((i) => (
@@ -988,6 +999,8 @@ export function PresetPicker(p: {
           {p.current.endsWith(" (edited)") && <p className="hint">Your unsaved edit isn't in these lists. Save it above to compare it.</p>}
           <p className="hint">Plays the two as 1 and 2 in a random order, at the same loudness, so the louder one can't win by being louder.</p>
           </details>
+          </>
+          )}
           <details className="fold">
             <summary>Import or copy</summary>
           <div className="popover-actions">
@@ -1014,17 +1027,23 @@ export function PresetPicker(p: {
             </button>
           </div>
           <p className="hint">
-            Files and text in Equalizer APO format, the one Peace and AutoEq use. Your headphones' own correction lives in{" "}
-            <button
-              className="link"
-              onClick={() => {
-                close(false);
-                p.onDevices();
-              }}
-            >
-              Devices
-            </button>
-            .
+            Files and text in Equalizer APO format, the one Peace and AutoEq use.
+            {channel && (
+              <>
+                {" "}
+                Your headphones' own correction lives in{" "}
+                <button
+                  className="link"
+                  onClick={() => {
+                    close(false);
+                    channel.onDevices();
+                  }}
+                >
+                  Devices
+                </button>
+                .
+              </>
+            )}
           </p>
           </details>
           {error && <p className="notice" role="status" ref={errorNote}>{error}</p>}
@@ -3550,6 +3569,7 @@ export function Mic(p: {
   spectrum(): Promise<number[] | null>;
   onAnalysing(on: boolean): void;
   onUndoEq: (() => void) | null;
+  onBrowsePresets(): void;
   /** Where "Test mic" plays the voice. Null: there is no output yet. */
   listenOn: string | null;
   testing: boolean;
@@ -3710,7 +3730,7 @@ export function Mic(p: {
         )}
       </p>
 
-      <Equalizer volume={{ db: p.mic.volumeDb, over: over?.db ?? 0, onChange: (volumeDb) => p.onMic({ ...p.mic, volumeDb }) }} preset={p.mic.eq} correction={undefined} bypass={false} accent={channelColor("mic")} morphKey="mic" spectrum={p.spectrum} onAnalysing={p.onAnalysing} onUndo={p.onUndoEq} onPreset={(eq) => p.onMic({ ...p.mic, eq })} />
+      <Equalizer volume={{ db: p.mic.volumeDb, over: over?.db ?? 0, onChange: (volumeDb) => p.onMic({ ...p.mic, volumeDb }) }} preset={p.mic.eq} correction={undefined} bypass={false} accent={channelColor("mic")} morphKey={`mic|${p.mic.presetName.replace(/ \(edited\)$/, "")}`} onBrowsePresets={p.onBrowsePresets} spectrum={p.spectrum} onAnalysing={p.onAnalysing} onUndo={p.onUndoEq} onPreset={(eq) => p.onMic({ ...p.mic, eq })} />
 
       <SliderStrip title="Mic volume" caption="Use this, not Windows' slider" value={p.mic.volumeDb} min={-12} max={12} step={0.5} reset={0} format={formatMicVolume} onChange={(volumeDb) => p.onMic({ ...p.mic, volumeDb })} />
       <SliderStrip
@@ -3727,7 +3747,7 @@ export function Mic(p: {
         format={formatStrength}
         onChange={(strength) => p.onMic({ ...p.mic, strength })}
       />
-      <SliderStrip title="Pitch" caption="Lower also sounds bigger. Adds about 10 ms" detail="In cents, hundredths of a semitone" on={pitch.on} onSwitch={(on) => setPitch({ on })} value={pitch.cents} min={-300} max={300} step={5} reset={DEFAULT_PITCH.cents} format={formatCents} onChange={(cents) => setPitch({ cents })} />
+      <SliderStrip title="Pitch" caption="Lower also sounds bigger. Adds about 10 ms" detail="In cents, hundredths of a semitone" on={pitch.on} onSwitch={(on) => setPitch({ on })} value={pitch.cents} min={PITCH_LIMITS[0]} max={PITCH_LIMITS[1]} step={5} reset={DEFAULT_PITCH.cents} format={formatCents} onChange={(cents) => setPitch({ cents })} />
       <CompressorStrip
         settings={compressor}
         playing={running}

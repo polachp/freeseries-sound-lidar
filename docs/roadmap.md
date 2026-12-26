@@ -674,3 +674,15 @@ The automatic preamp stays the curve's, because it has to be right before anythi
 An agent gets `peak_before_limiter_db` from `listen` (the whole mix) and `listen_mic`, and every tool that returns `loudest_point_db` says it is the curve only. The page and the agent can read the meters at the same time (`shareLevels`): reading one starts it over.
 
 Checked: `check.ps1` and the journeys, `eq-loud-notice` and `eq-over-other` among them, on the mock backend. **Not checked:** real music or a game on a real device, the installed app, and a real agent over the endpoint. The overshoots that led here (+4.9 dB from a Boost on a Flat channel, +6.0 dB from two loud Flat channels, both without a warning; a warning of +6 dB at -0.9 dBFS) were measured offline before the change, not repeated after it.
+
+## Presets for the mic's EQ, and a narrower Pitch (2026-12-26, issues #93 and #94)
+
+The Mic page has the channels' Preset menu in its toolbar (variant A of the mockup, picked by the owner). A mic preset holds the EQ only, like a channel's: volume, noise removal, pitch and the compressor stay, so a preset can't undo "Tune to my voice". EQ on/off and Headroom/Loud are not there, because neither acts on the mic. The mic has a list of its own (`mic.library`), so its names can repeat a channel preset's. An imported file's preamp is left out, and the menu says so.
+
+A mic EQ from before this loads as "Flat (edited)", which makes it an unsaved curve: whatever replaces it keeps it first. An agent's `set_mic` used to overwrite the mic EQ with no Undo and no copy; now it goes through the same function as a channel's sound (`loadPreset`). `get_mic` lists the mic's presets, and `get_preset`, `use_preset` and `save_preset` take the channel "mic".
+
+The full scale notice is one component (`OverNotice`). Its words differ on purpose: the mic's limiter bends the peaks ("distorted"), the output's turns the moment down ("squashed").
+
+Pitch goes from -100 to +100 cents, before -300 to +300. The slider, `set_mic` and the engine's mic path (`PitchSettings::in_range`) hold to it, and a saved value outside loads at the nearest end. The shifter itself is still tested an octave each way.
+
+Checked: `check.ps1` and all journeys on the mock backend, `mic-presets` among them. **Not checked:** the built-in mic presets on a real voice (their numbers are a first guess nobody has heard), a real agent over the endpoint, and the installed app.

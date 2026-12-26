@@ -279,7 +279,7 @@ unsafe fn run(s: Running, settings: &Settings, stop: &AtomicBool) -> Result<(), 
     let mut denoiser = Denoiser::default();
     let mut gate = Gate::new();
     let mut clean = [0f32; FRAME];
-    let mut pitch = Pitch::new(&settings.pitch.get());
+    let mut pitch = Pitch::new(&settings.pitch.get().in_range());
     let mut compressor = Compressor::new(&settings.compressor.get(), s.rate as f32, 1);
     let mut eq = Eq::new(&settings.eq.get(), s.rate as f64, 1);
     let mut monitor_q: Vec<f32> = Vec::new(); // mono, waiting for the monitor
@@ -330,7 +330,7 @@ unsafe fn run(s: Running, settings: &Settings, stop: &AtomicBool) -> Result<(), 
             eq.retune(&preset);
         }
         if let Some(changed) = settings.pitch.take_changed() {
-            pitch.retune(&changed);
+            pitch.retune(&changed.in_range());
         }
         if let Some(changed) = settings.compressor.take_changed() {
             compressor.retune(&changed);

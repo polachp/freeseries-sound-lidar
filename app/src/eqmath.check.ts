@@ -5,7 +5,9 @@ import { FLAT, changeOutputs, dropRules, editedName, followApps, followOutput, o
 import { quickRow, trayPick } from "./tray.ts";
 import { hotkeysWith, shortcutOf } from "./hotkeys.ts";
 import { adoptRenamed, balanceLeft, balancePull, balanceWords, hasBalance, pickMic, pullDb, pullWords, sameDevice, shortName, straysInto, virtualChannels } from "./devices.ts";
-import { DEFAULT_COMPRESSOR, DEFAULT_PITCH, migrateMic, plannedNoiseRemoval } from "./store.ts";
+import { MIC_BUILTIN } from "./builtin.ts";
+import type { SavedMic } from "./store.ts";
+import { DEFAULT_COMPRESSOR, DEFAULT_PITCH, micSound, withMicSound, migrateMic, plannedNoiseRemoval } from "./store.ts";
 
 const near = (actual: number, expected: number, what: string) => {
   if (Math.abs(actual - expected) >= 0.1) throw new Error(`${what}: got ${actual.toFixed(2)}, expected ${expected}`);
@@ -204,15 +206,17 @@ const setup = { loud: false, saves: true };
 const outputFader = { volume: 1, muted: false };
 let chat: Record<string, unknown> | null = null; // the Chat channel, once a check adds it
 const chatSet: number[] = [];
-let mic = { strength: 1, volumeDb: 0, pitch: DEFAULT_PITCH, compressor: DEFAULT_COMPRESSOR, eq: { preampDb: 0, bands: [] } as ReturnType<typeof toPreset> };
+let mic = { strength: 1, volumeDb: 0, pitch: DEFAULT_PITCH, compressor: DEFAULT_COMPRESSOR, presetName: "Flat", eq: { preampDb: 0, bands: [] } as ReturnType<typeof toPreset>, presets: ["Clear voice"] };
+const micCalls: unknown[] = [];
 const host = {
   state: () => ({ running: true, bypass: false, ...setup, headsets: [{ name: "G535", status: "Off" }], channels: [{ key: "main", label: "Game", presetName: "Flat", preset: { preampDb: 0, bands: [] }, sampleRate: 48000, volume: 1, muted: false }, ...(chat ? [chat] : [])], output: { name: "Arctis", correction: null, spatial: false, presets: {}, earTest: { date: "2026-12-18", correction: null, points: [{ hz: 63, deviationDb: 4.5, limited: false }] }, ...outputFader }, device: { name: "EarShotMixer", spatial: true }, headset: { model: "Arctis Nova Pro Wireless", settings: { "Noise cancelling": "On" }, battery: "72 %" }, presets: ["Footsteps"], apps: [{ name: "Game.exe", open: true, channel: "Game", preset: null }], comparison: null }),
-  preset: (name: string) => (name === "Footsteps" ? { preampDb: -3, bands: [{ kind: "peak", fc: 3000, gainDb: 3, q: 1.41 }] } : null),
-  saveCurve: (name: string, preset: ReturnType<typeof toPreset>) => void saved.push({ name, preset }),
+  preset: (name: string, mic?: boolean) => (name === (mic ? "Clear voice" : "Footsteps") ? { preampDb: -3, bands: [{ kind: "peak", fc: 3000, gainDb: 3, q: 1.41 }] } : null),
+  saveCurve: (name: string, preset: ReturnType<typeof toPreset>, mic?: boolean) => void (mic ? micCalls.push(["curve", name, preset.preampDb]) : saved.push({ name, preset })),
   setSound: (channel: string, name: string, preset: ReturnType<typeof toPreset>) => void applied.push({ channel, name, preset }),
   setCompressor: (channel: string, compressor: typeof DEFAULT_COMPRESSOR) => void compressed.push([channel, compressor]),
   setChatNoiseRemoval: (strength: number) => void (chatSet.push(strength), chat && (chat = { ...chat, noiseRemoval: strength })),
-  usePreset: () => false,
+  usePreset: (key: string, name: string) => key === "mic" && name === "Clear voice" && !!micCalls.push(["use", name]),
+  savePreset: (key: string, name: string) => void micCalls.push(["save", key, name]),
   openEarTest: () => void (earOpened = true),
   startComparison: (channel: string, a: { name: string }, b: { name: string }) => void (comparing = [channel, a.name, b.name]),
   endComparison: (keep: 1 | 2 | null) => (comparing ? ((ended = keep), { one: comparing[1], two: comparing[2], kept: keep && comparing[keep] }) : null),
@@ -262,9 +266,19 @@ if (!(await tool("get_mic", {})).virtual_microphone.startsWith("running")) throw
 const micSet = await tool("set_mic", { strength: 0.6, volume_db: -20, bands: [{ type: "high_shelf", fc: 3000, gain_db: 3 }] });
 if (micSet.error || mic.strength !== 0.6 || mic.eq.bands.length !== 1 || mic.eq.preampDb !== 0 || mic.volumeDb !== -12) throw new Error(`set_mic: ${JSON.stringify(micSet)}`);
 if (!(await tool("set_mic", {})).error || !(await tool("set_mic", { strength: "loud" })).error || !(await tool("set_mic", { volume_db: "loud" })).error || !(await tool("set_mic", { preamp_db: -3, bands: [] })).error) throw new Error("set_mic refuses nothing and nonsense");
+// The mic EQ's own presets, through the same tools as a channel's.
+const micNow = await tool("get_mic", {});
+if (micNow.eq_preset !== "Flat" || micNow.presets.join() !== "Flat,Clear voice") throw new Error(`get_mic presets: ${JSON.stringify(micNow)}`);
+const boost = [{ type: "peak", fc: 3000, gain_db: 4 }];
+for (const [name, args] of [["use_preset", { name: "Clear voice" }], ["save_preset", { name: "Mine" }], ["save_preset", { name: "Footsteps", bands: boost }], ["get_preset", { name: "Clear voice" }]] as const) {
+  const reply = await tool(name, { channel: "mic", ...args });
+  if (reply.error) throw new Error(`${name} for the mic: ${reply.error}`);
+}
+if (JSON.stringify(micCalls) !== '[["use","Clear voice"],["save","mic","Mine"],["curve","Footsteps",0]]') throw new Error(`mic presets: ${JSON.stringify(micCalls)}`);
+for (const [name, args] of [["use_preset", { name: "Footsteps" }], ["get_preset", { name: "Footsteps" }], ["save_preset", { name: "Clear voice" }], ["save_preset", { name: "Mine", bands: boost, preamp_db: -4 }]] as const) if (!(await tool(name, { channel: "mic", ...args })).error) throw new Error(`${name} for the mic should refuse ${JSON.stringify(args)}`);
 // Pitch and compressor: only what is given changes, giving something switches it on, out of range is clamped, a wrong name is refused.
 const deep = await tool("set_mic", { pitch: { cents: -4000 }, compressor: { threshold_db: -30 } });
-if (deep.error || JSON.stringify(mic.pitch) !== JSON.stringify({ on: true, cents: -300 })) throw new Error(`set_mic pitch: ${JSON.stringify(mic.pitch)}`);
+if (deep.error || JSON.stringify(mic.pitch) !== JSON.stringify({ on: true, cents: -100 })) throw new Error(`set_mic pitch: ${JSON.stringify(mic.pitch)}`);
 if (!mic.compressor.on || mic.compressor.thresholdDb !== -30 || mic.compressor.ratio !== DEFAULT_COMPRESSOR.ratio || mic.strength !== 0.6) throw new Error(`set_mic compressor: ${JSON.stringify(mic.compressor)}`);
 if ((await tool("get_mic", {})).compressor.threshold_db !== -30) throw new Error("get_mic shows the compressor");
 // A channel's compressor is its own: found by label, the rest at its defaults, and the mic's stays as it was.
@@ -288,7 +302,7 @@ if (slow.noise_removal_strength !== 0 || !slow.note.includes("48 kHz") || !slow.
 const listedTools = (await rpc("tools/list")).result.tools;
 if (!listedTools.find((t: { name: string }) => t.name === "set_mic").description.includes("set_chat_noise_removal") || !listedTools.find((t: { name: string }) => t.name === "set_chat_noise_removal").description.includes("set_mic")) throw new Error("the two noise removals point at each other");
 await tool("set_mic", { pitch: { on: false } });
-if (mic.pitch.on || mic.pitch.cents !== -300) throw new Error("switching the pitch off keeps its setting");
+if (mic.pitch.on || mic.pitch.cents !== -100) throw new Error("switching the pitch off keeps its setting");
 for (const bad of [{ pitch: -3 }, { pitch: { semitones: -3 } }, { compressor: { ratio: "hard" } }, { compressor: { on: 1 } }]) if (!(await tool("set_mic", bad)).error) throw new Error(`set_mic should refuse ${JSON.stringify(bad)}`);
 const heard = await tool("listen_mic", { seconds: 1 });
 if (heard.error || heard.bands.length !== 30 || heard.bands[10].db !== -20) throw new Error(`listen_mic: ${JSON.stringify(heard)}`);
@@ -715,6 +729,14 @@ console.log("compressor defaults ok");
   // Issue #71: noise removal at 0 becomes the switch off, and the EQ's preamp moves into the mic volume, inside its range.
   const quiet = migrateMic({ list: [], strength: 0, volumeDb: 2, eq: { preampDb: -3.2, bands: [] } });
   if (quiet.denoise !== false || quiet.strength !== 1 || quiet.volumeDb !== -1.2 || quiet.eq?.preampDb !== 0) throw new Error(`mic preamp and noise switch: ${JSON.stringify(quiet)}`);
+  // Issue #93: a curve from before the mic had presets is unsaved, so the first preset loaded keeps it. Issue #94: the pitch's range.
+  const tuned = migrateMic({ list: [], eq: { preampDb: 0, bands: [{ kind: "peak", fc: 3000, gainDb: 3, q: 1 }] }, pitch: { on: true, cents: -300 } }) as SavedMic;
+  if (tuned.presetName !== "Flat (edited)" || quiet.presetName !== "Flat" || migrateMic({ ...tuned, presetName: "Mine" }).presetName !== "Mine") throw new Error("migrateMic: the preset's name");
+  const kept = keepUnsaved([], micSound(tuned), "before agent");
+  if (kept[0]?.name !== "Flat (before agent)" || kept[0].preset !== tuned.eq) throw new Error("the mic's curve is kept");
+  if (JSON.stringify(withMicSound(tuned, micSound(tuned))) !== JSON.stringify(tuned)) throw new Error("the mic's sound goes back as it was");
+  if (tuned.pitch.cents !== -100 || !tuned.pitch.on || migrateMic({ list: [], pitch: { on: false, cents: 120 } }).pitch!.cents !== 100 || migrateMic({ list: [], pitch: { on: false, cents: -30 } }).pitch!.cents !== -30) throw new Error("migrateMic: the pitch's range");
+  for (const { name, preset } of MIC_BUILTIN) if (preset.preampDb !== 0 || !reservedName(name, MIC_BUILTIN) || reservedName(name)) throw new Error(`the mic's built-in ${name}`);
   if (JSON.stringify(migrateMic(quiet)) !== JSON.stringify(quiet)) throw new Error("the mic migrates once");
   if (migrateMic({ list: [], volumeDb: -10, eq: { preampDb: -6, bands: [] } }).volumeDb !== -12) throw new Error("the moved preamp stays in the volume's range");
   if ("monitor" in was || !was.on || was.strength !== 0.4 || was.list?.length !== 1) throw new Error(`monitor dropped: ${JSON.stringify(was)}`);
@@ -795,7 +817,7 @@ import type { Saved } from "./store.ts";
   else delete (globalThis as { localStorage?: unknown }).localStorage;
   const curve = { preampDb: -2, bands: [{ kind: "peak" as const, fc: 1000, gainDb: 3, q: 1 }] };
   const mine: Saved = {
-    ...fresh, source: "cable", running: true, agent: true, agentToken: "secret", updates: { auto: true, checked: 5, latest: "9.0.0" }, library: [{ name: "Night", preset: curve }],
+    ...fresh, source: "cable", running: true, agent: true, agentToken: "secret", updates: { auto: true, checked: 5, latest: "9.0.0" }, library: [{ name: "Night", preset: curve }], mic: { ...fresh.mic, presetName: "Podcast", eq: { ...curve, preampDb: 0 }, library: [{ name: "Podcast", preset: { ...curve, preampDb: 0 } }] },
     outputs: [{ id: "a", name: "A", correction: { name: "HD 560S", preset: curve }, presets: { main: "Night" } }, { id: "b", name: "B" }],
     channels: { main: { volume: 0.5, muted: false, presetName: "Night", preset: curve } }, assignments: { Discord: "chat" }, appPresets: { Discord: "Night", cs2: "Night" },
     held: { main: [{ app: "cs2", preset: "Night", before: { presetName: "Flat", preset: fresh.mic.eq } }] },
@@ -806,14 +828,14 @@ import type { Saved } from "./store.ts";
   if (JSON.stringify(onThisPc(next, mine)) !== JSON.stringify(mine)) throw new Error("a round trip changes nothing");
   const there = onThisPc(next, { ...fresh, agentToken: "other" });
   if (there.agentToken !== "other" || there.running || there.source !== null || there.updates.auto || there.library[0].name !== "Night") throw new Error("another PC keeps its own token, state and cable");
-  if (settingsSummary(next) !== "1 preset, 1 headphone correction, 2 app rules, 2 outputs and 0 mics.") throw new Error(settingsSummary(next));
+  if (settingsSummary(next) !== "2 presets, 1 headphone correction, 2 app rules, 2 outputs and 0 mics.") throw new Error(settingsSummary(next));
   const file = (change: object) => JSON.stringify({ app: "EarShotMixer", settings: { ...JSON.parse(text).settings, ...change } });
   importSettings(file({ screen: undefined })); // from a version that didn't have it yet
   if (JSON.stringify(importSettings(file({ outputFader: undefined })).outputFader) !== '{"volume":1,"muted":false}') throw new Error("settings from before issue #74 play at full volume");
   if (JSON.stringify(importSettings(file({ lowTold: ["G535"], batteryAlerts: undefined })).lowTold) !== '{"G535":20}') throw new Error("settings from before issue #82 keep who was warned");
   const refused = ["", "{", "null", "[]", "{}", '{"app":"EarShotMixer"}', '{"app":"EarShotMixer","settings":[]}', text.replace("EarShotMixer", "Other"),
     file({ library: [{ name: "x" }] }), file({ library: [{ name: "x", preset: { preampDb: 0, bands: [{ kind: "peak" }] } }] }), file({ outputs: [{ id: 1 }] }), file({ outputs: [{ id: "a", name: "A", correction: {} }] }),
-    file({ channels: { main: { presetName: "Flat", preset: {} } } }), file({ held: { main: [{}] } }), file({ balance: "0" }), file({ outputFader: { volume: "1", muted: false } }), file({ appPresets: { cs2: 1 } }), file({ mic: { list: "x" } }), file({ batteryAlerts: { G535: 20 } }), file({ lowTold: { G535: "20" } })];
+    file({ channels: { main: { presetName: "Flat", preset: {} } } }), file({ held: { main: [{}] } }), file({ balance: "0" }), file({ outputFader: { volume: "1", muted: false } }), file({ appPresets: { cs2: 1 } }), file({ mic: { list: "x" } }), file({ mic: { library: [{ name: "x" }] } }), file({ batteryAlerts: { G535: 20 } }), file({ lowTold: { G535: "20" } })];
   for (const bad of refused) {
     let took = true;
     try { importSettings(bad); } catch { took = false; }
