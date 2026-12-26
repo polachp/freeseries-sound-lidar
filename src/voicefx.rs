@@ -64,22 +64,21 @@ pub struct Voice {
     wanted: Option<VoiceEffect>,
     wet: f32,
     tone: Tone,
-    /// Where the robot's hum, the cartoon's wobble and the radio's beep are in their wave, 0 to 1.
+    /// Where the robot's hum and the cartoon's wobble are in their wave, 0 to 1.
     phase: f32,
     wobble: f32,
     echo: Vec<f32>,
     at: usize,
     noise: u32,
-    /// How loud the voice is, falling off slowly, and for how many samples it has been talking or, negative, quiet.
+    /// How loud the voice is, falling off slowly, and for how many samples it has been talking or,
+    /// negative, the radio's crackle still runs on.
     level: f32,
     talked: i32,
-    /// How many samples of the radio's end beep are left.
-    beep: i32,
 }
 
 impl Voice {
     pub fn new(wanted: Option<VoiceEffect>, rate: f32) -> Voice {
-        Voice { rate, now: None, wanted, wet: 0.0, tone: tone(None, rate), phase: 0.0, wobble: 0.0, echo: vec![0.0; (rate * 0.12) as usize], at: 0, noise: 0x9E37_79B9, level: 0.0, talked: 0, beep: 0 }
+        Voice { rate, now: None, wanted, wet: 0.0, tone: tone(None, rate), phase: 0.0, wobble: 0.0, echo: vec![0.0; (rate * 0.12) as usize], at: 0, noise: 0x9E37_79B9, level: 0.0, talked: 0 }
     }
 
     pub fn set(&mut self, wanted: Option<VoiceEffect>) {
@@ -100,7 +99,7 @@ impl Voice {
                 self.now = self.wanted;
                 self.tone = tone(self.now, self.rate);
                 self.echo.fill(0.0);
-                (self.phase, self.level, self.talked, self.beep) = (0.0, 0.0, 0, 0);
+                (self.phase, self.level, self.talked) = (0.0, 0.0, 0);
             }
             let Some(effect) = self.now else { return }; // off: the voice bit for bit
             self.wet = if self.now == self.wanted { (self.wet + SMOOTH).min(1.0) } else { (self.wet - SMOOTH).max(0.0) };
@@ -134,7 +133,7 @@ impl Voice {
         }
     }
 
-    /// Crackle under the voice while the button is held, and a beep once it is let go.
+    /// Crackle under the voice while the button is held, which outlasts a sentence by a moment.
     fn radio(&mut self, x: f32, dry: f32) -> f32 {
         self.noise ^= self.noise << 13;
         self.noise ^= self.noise >> 17;
@@ -143,22 +142,11 @@ impl Voice {
         self.level = dry.abs().max(self.level * (1.0 - 1.0 / (0.05 * self.rate)));
         let ms = |n: f32| (n * self.rate / 1000.0) as i32;
         if self.level > TALKING {
-            (self.talked, self.beep) = (self.talked.max(0).saturating_add(1), 0);
+            self.talked = self.talked.max(0).saturating_add(1);
         } else if self.talked > ms(300.0) {
-            self.talked = -1; // a real sentence, not a click: the pause before the beep starts
-        } else if self.talked < 0 {
-            self.talked -= 1;
-            if self.talked < -ms(350.0) {
-                (self.talked, self.beep, self.phase) = (0, ms(140.0), 0.0);
-            }
+            self.talked = -ms(350.0); // a real sentence, not a click: the button is still held for a moment
         } else {
-            self.talked = 0;
-        }
-        if self.beep > 0 {
-            self.beep -= 1;
-            self.phase = (self.phase + 1150.0 / self.rate).fract();
-            let edge = (self.beep.min(ms(140.0) - self.beep) as f32 / ms(5.0) as f32).min(1.0);
-            return edge * (0.35 * (TAU * self.phase).sin() + 0.2 * hiss);
+            self.talked = (self.talked + 1).min(0);
         }
         let held = self.talked != 0;
         (x * 7.0).tanh() + if held { 0.12 * hiss } else { 0.0 }
@@ -272,15 +260,15 @@ mod tests {
     }
 
     #[test]
-    fn the_radio_beeps_once_after_a_sentence_and_not_after_a_click() {
-        let beeps = |talk_ms: usize| {
+    fn the_radio_crackles_on_after_a_sentence_and_then_goes_quiet_without_a_beep() {
+        let after = |talk_ms: usize, from_ms: usize, to_ms: usize| {
             let mut input: Vec<f32> = (0..48 * talk_ms).map(|i| 0.3 * (TAU * 200.0 * i as f32 / RATE as f32).sin()).collect();
             input.resize(48 * talk_ms + RATE * 2, 0.0);
             let out = through(|_| Some(VoiceEffect::WalkieTalkie), &input);
-            let loud: Vec<bool> = out[48 * (talk_ms + 250)..].chunks(480).map(|c| rms_db(c) > -40.0).collect();
-            loud.windows(2).filter(|w| w[1] && !w[0]).count()
+            rms_db(&out[48 * (talk_ms + from_ms)..48 * (talk_ms + to_ms)])
         };
-        assert_eq!((beeps(1000), beeps(40)), (1, 0));
+        let (tail, end, click) = (after(1000, 300, 450), after(1000, 540, 2000), after(40, 300, 2000));
+        assert!(tail > -60.0 && end < -70.0 && click < -70.0, "tail {tail}, end {end}, click {click} dBFS");
     }
 
     #[test]

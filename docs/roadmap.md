@@ -701,3 +701,9 @@ Measured offline with `micfile` (EFFECT=, noise removal 0.8) on five Windows voi
 Checked in a development build with audio stopped: the tag opens at the top of the main screen, topmost, and the window in front keeps the focus, a running game among them; "Turn off" in the tag works. Reading who records from the real virtual mic took 4 ms a look, about 1.6 % of one core while an effect is on, none otherwise.
 
 **Unproven:** nobody has heard an effect yet, on a real voice or through Discord, whose own noise suppression may eat the crackle or the robot. Auto-off has only been tested on made-up lists of apps: no real app opened the mic while an effect was on, Teams, Webex and Citrix included. Not seen: the amber tray icon, the notification, the tag over a borderless game, the delay through the real cable.
+
+## The Walkie-talkie effect without its beep (2026-12-26, issue #98)
+
+The owner did not want the beep after each sentence, so it is gone. The narrow band, the distortion and the crackle are as they were, and the crackle still runs on for 350 ms after a sentence. The dropdown now says "Thin and crackly".
+
+Checked: a test of the crackle after a sentence and of the silence after it, `check.ps1` and all journeys on the mock backend. **Unproven:** nobody has listened to it on a real voice since the change.
