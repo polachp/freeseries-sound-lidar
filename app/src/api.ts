@@ -3,6 +3,8 @@ import { versionOf } from "./updates";
 import type { QuickState } from "./tray";
 import type { WidgetPlace } from "./store";
 import { curve } from "./micsetup";
+import { NO_EFFECT } from "./voice";
+import type { VoiceEffect, VoiceState } from "./voice";
 // Everything the UI needs from outside the webview goes through these interfaces. The Tauri
 // implementations are built in main.tsx; a browser preview (plain `npm run dev`) gets the mocks.
 
@@ -303,6 +305,16 @@ export interface MicApi {
   /** The most the compressor turned the voice down by since the last call, in dB. */
   reduction(): Promise<number>;
   openCableSite(): Promise<void>;
+}
+
+/** The voice effect others hear (voice.rs). The shell decides: it refuses or ends one when an app that isn't allowed records from the mic. */
+export interface VoiceApi {
+  /** Calls back with the state now and after every change. */
+  subscribe(onState: (state: VoiceState) => void): Promise<() => void>;
+  /** Null: off. Resolves when it is done, or refused. */
+  set(effect: VoiceEffect | null): Promise<void>;
+  /** Executables that may record while an effect is on. */
+  setAllowed(exes: string[]): Promise<void>;
 }
 
 const AUTOEQ = "https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results";
@@ -831,11 +843,11 @@ export function mockQuick(): QuickApi {
 
 export function mockApps(): AppsApi {
   const apps: AudioApp[] = [
-    { pid: 101, name: "Discord", path: "", device: null, playing: [] },
-    { pid: 102, name: "Discord", path: "", device: null, playing: [] },
-    { pid: 201, name: "chrome", path: "", device: null, playing: [] },
-    { pid: 301, name: "Spotify", path: "", device: null, playing: [] },
-    { pid: 401, name: "VALORANT-Win64-Shipping", path: "", device: null, playing: [] },
+    { pid: 101, name: "Discord", path: "C:\\Apps\\Discord.exe", device: null, playing: [] },
+    { pid: 102, name: "Discord", path: "C:\\Apps\\Discord.exe", device: null, playing: [] },
+    { pid: 201, name: "chrome", path: "C:\\Apps\\chrome.exe", device: null, playing: [] },
+    { pid: 301, name: "Spotify", path: "C:\\Apps\\Spotify.exe", device: null, playing: [] },
+    { pid: 401, name: "VALORANT-Win64-Shipping", path: "C:\\Apps\\VALORANT-Win64-Shipping.exe", device: null, playing: [] },
   ];
   // `apps.close("Spotify")` and `apps.open("Spotify")` in the preview's console.
   const closed = new Set<string>();
@@ -915,5 +927,58 @@ export function mockMic(): MicApi {
     inputLevel: async () => (!running ? 0 : voiceDb === null ? moving() : 10 ** (held() / 20)),
     reduction: async () => (running ? 8 * Math.abs(Math.sin(performance.now() / 500)) : 0),
     openCableSite: async () => void window.open("https://vb-audio.com/Cable/", "_blank"),
+  };
+}
+
+export async function tauriVoice(): Promise<VoiceApi> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const { listen } = await import("@tauri-apps/api/event");
+  return {
+    subscribe: async (onState) => {
+      const read = () => void invoke<VoiceState>("voice_state").then(onState, () => {});
+      const stop = await listen("voice-effect", read);
+      read();
+      return stop;
+    },
+    set: (effect) => invoke("set_voice_effect", { effect }),
+    setAllowed: (apps) => invoke("set_voice_allowed", { apps }),
+  };
+}
+
+/** Browser preview. `window.voice.open("Microsoft Teams", "ms-teams.exe")` lets an app record from the mic, `close(exe)` ends it. `?tag` starts with an effect on, `?tag=off` with one that Teams ended. */
+export function mockVoice(): VoiceApi {
+  const teams = { name: "Microsoft Teams", exe: "ms-teams.exe" };
+  let state: VoiceState = location.search.includes("tag=off") ? { on: null, stopped: { effect: "robot", was_on: true, by: teams } } : location.search.includes("tag") ? { on: "walkieTalkie", stopped: null } : NO_EFFECT;
+  let allowed: string[] = [];
+  let recording: { name: string; exe: string }[] = [];
+  const listeners = new Set<(state: VoiceState) => void>();
+  const change = (next: VoiceState) => {
+    state = next;
+    listeners.forEach((tell) => tell(state));
+  };
+  const blocker = () => recording.find((r) => !allowed.includes(r.exe));
+  const look = () => {
+    const by = blocker();
+    if (state.on && by) change({ on: null, stopped: { effect: state.on, was_on: true, by } });
+  };
+  (window as any).voice = {
+    open: (name: string, exe: string) => (recording.push({ name, exe }), look()),
+    close: (exe: string) => void (recording = recording.filter((r) => r.exe !== exe)),
+  };
+  return {
+    subscribe: async (onState) => {
+      const tell = (now: VoiceState) => onState(now); // one per call: StrictMode subscribes twice and leaves once
+      listeners.add(tell);
+      onState(state);
+      return () => void listeners.delete(tell);
+    },
+    set: async (effect) => {
+      const by = effect && blocker();
+      change(effect && by ? { on: null, stopped: { effect, was_on: !!state.on, by } } : { on: effect, stopped: null });
+    },
+    setAllowed: async (exes) => {
+      allowed = exes;
+      look();
+    },
   };
 }

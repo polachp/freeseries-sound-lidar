@@ -7,9 +7,12 @@
 //! PITCH=-50 shifts it by that many cents and COMPRESS=1 runs it through the compressor at its
 //! default settings, both the way the mic path does. Then the band table is about more than the noise.
 //!
+//! EFFECT=robot (walkieTalkie, plushToy, cartoon, giant, megaphone) puts that voice effect on.
+//!
 //! `noise` adds white noise at that level first, so a clean recording stands in for a real room.
 
 use freeseries::effects::{Compressor, CompressorSettings, Pitch, PitchSettings};
+use freeseries::voicefx::{Voice, VoiceEffect};
 use freeseries::denoise::{Denoiser, Gate, FRAME, RNNOISE_DELAY as DELAY};
 
 const RATE: usize = 48000;
@@ -33,7 +36,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let gated = std::env::var("GATE").map_or(true, |v| v != "0"); // GATE=0: RNNoise alone, to compare
     let mut gate = Gate::new();
     let cents: f32 = std::env::var("PITCH").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    let mut pitch = Pitch::new(&PitchSettings { on: cents != 0.0, cents });
+    let own = PitchSettings { on: cents != 0.0, cents };
+    let mut pitch = Pitch::new(&own);
+    let effect = match std::env::var("EFFECT") {
+        Ok(name) => Some(VoiceEffect::ALL.into_iter().find(|e| format!("{e:?}").eq_ignore_ascii_case(&name)).ok_or("no such EFFECT")?),
+        Err(_) => None,
+    };
+    let mut fx = Voice::new(effect, RATE as f32);
+    let mut peak = 0f32;
     let mut compressor = Compressor::new(&CompressorSettings { on: std::env::var("COMPRESS").is_ok_and(|v| v == "1"), ..Default::default() }, RATE as f32, 1);
     let mut most = 0f32;
     let mut denoiser = Denoiser::default();
@@ -48,8 +58,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if gated {
             gate.process(&mut clean, voice, strength);
         }
+        pitch.retune(&fx.pitch(own, FRAME));
         pitch.process(&mut clean);
         most = most.max(compressor.process(&mut clean));
+        fx.process(&mut clean);
+        peak = clean.iter().fold(peak, |m, x| m.max(x.abs()));
         freeseries::eq::limit(&mut clean);
         out.extend_from_slice(&clean);
     }
@@ -60,6 +73,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rms = |s: &[f32]| (s.iter().map(|x| x * x).sum::<f32>() / s.len().max(1) as f32).sqrt();
     println!("{:.1} s, strength {strength}, voice detected in {:.0}% of frames", a.len() as f32 / RATE as f32, 100.0 * voiced as f32 / (raw.len() / FRAME) as f32);
     println!("level: in {:.1} dBFS, out {:.1} dBFS", db(rms(a)), db(rms(b)));
+    println!("peak before the limiter: {:.1} dBFS", db(peak));
     if most > 0.0 {
         println!("compressor: turned down by {most:.1} dB at most");
     }

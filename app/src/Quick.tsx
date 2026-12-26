@@ -60,6 +60,7 @@ export default function Quick(p: { api: QuickApi; widget: boolean }) {
   );
   // On is what the user chose; "live" is only said when the mic is.
   const mic = !state?.micOn ? "Mic off" : state.mic.state === "active" ? "Mic live" : state.mic.word;
+  const effect = mic === "Mic live" && state!.effect;
 
   return (
     <div ref={box} className="quick" data-tauri-drag-region={p.widget ? "deep" : undefined}>
@@ -77,10 +78,10 @@ export default function Quick(p: { api: QuickApi; widget: boolean }) {
           {row("output", "Output", "output")}
           {row("mic", "Mic", "usemic")}
           <button
-            className={`quick-mic${mic === "Mic live" ? " is-live" : state.micOn === false || state.mic.state === "fault" ? " is-off" : ""}`}
+            className={`quick-mic${effect ? " is-effect" : mic === "Mic live" ? " is-live" : state.micOn === false || state.mic.state === "fault" ? " is-off" : ""}`}
             role="switch"
             aria-checked={state.micOn ?? false}
-            title={state.micOn === null ? "No microphone set up" : state.micOn ? "Click to turn the mic off" : "Click to turn the mic on"}
+            title={state.micOn === null ? "No microphone set up" : state.micOn ? `${effect ? `Everyone hears you as ${effect}. ` : ""}Click to turn the mic off` : "Click to turn the mic on"}
             disabled={state.micOn === null}
             onClick={() => api.pick("mic")}
           >
@@ -88,7 +89,7 @@ export default function Quick(p: { api: QuickApi; widget: boolean }) {
             <svg className="device-icon" viewBox="0 0 16 16" aria-hidden="true">
               <path d={state.micOn ? iconPath("deskmic") : `${iconPath("deskmic")}M2 2l12 12`} />
             </svg>
-            {mic}
+            {effect || mic}
           </button>
         </div>
       )}

@@ -74,9 +74,11 @@ export interface AgentHost {
   /** Null removes the correction. False: no measurement by that name. */
   useCorrection(name: string | null): Promise<boolean>;
   /** The microphone path. `cable`: VB-CABLE is installed, so there is one. */
-  mic(): Promise<{ cable: boolean; on: boolean; running: boolean; error: string | null; device: string | null; devices: string[]; strength: number; volumeDb: number; pitch: MicPitch; compressor: Compressor; presetName: string; eq: Preset; presets: string[] }>;
+  mic(): Promise<{ cable: boolean; on: boolean; running: boolean; error: string | null; device: string | null; devices: string[]; strength: number; volumeDb: number; pitch: MicPitch; compressor: Compressor; presetName: string; eq: Preset; presets: string[]; /** The voice effect others hear, by name. */ effect: string | null }>;
   /** An `eq` loads as a preset does: an unsaved curve is kept first, and it can be undone. */
   setMic(change: MicChange): void;
+  /** Turns the voice effect off. There is no way to turn one on from here, on purpose: only the person may. */
+  voiceEffectOff(): Promise<void>;
   /** dBFS per log-spaced band of the voice as it leaves (noise removed, effects and EQ applied). Null while the mic is off. */
   micSpectrum(bands: number): Promise<number[] | null>;
   /** As `mixPeak`, of the voice. */
@@ -92,6 +94,7 @@ const LISTEN_BANDS = 30; // about third-octave
 const INSTRUCTIONS = `EarShotMixer is a system-wide equalizer for Windows. Audio is split into channels (Game, and optionally Media and Chat); each channel has its own sound: a parametric EQ that runs after Windows spatial sound (Dolby Atmos, DTS). The output device carries a separate headphone correction (AutoEq measurements).
 You cannot hear. Ask what the person listens on and what bothers them, call get_state first, and use listen while their game or music is playing to see where the energy actually is. If they name their headphones and no correction is set, offer search_headphones and use_headphone_correction before shaping the sound: a sound curve on uncorrected headphones is guesswork.
 Tune with few, broad bands (Q 0.7 to 2) and changes of 1 to 4 dB; cut before you boost. Leave preamp_db out and EarShotMixer keeps the curve's loudest point at 0 dB so the EQ adds no overshoot (unless get_state says the level is loud: then preamp cuts are skipped and a limiter catches the peaks, so keep boosts small). Every change is audible at once, so tell the person what you changed and ask what they hear. A curve the person tuned by hand and never saved is kept in the presets as "(before agent)" when you replace it. Your own unsaved curve is not kept when you replace it, so save_preset the ones worth coming back to. To work out or store curves without the person hearing them, use preview_eq, get_preset and save_preset with bands: none of them touch the live sound. loudest_point_db is always worked out from the EQ curve alone; peak_before_limiter_db, from listen and listen_mic, is measured on what really plays, and over 0 means the limiter has to turn it down. listen with a channel and stage shows that channel alone before or after its own EQ. To settle between two curves, use compare_presets: a blind, level-matched A/B the person runs, because louder nearly always sounds better. ear_test gives a rough response of the headset on this person's ears; read it before shaping a correction, and offer to open it if there is none. If they use more than one output (a headset and speakers), set_device_preset makes an output load its own preset whenever it starts playing. If a sound is meant for one game, save it as a preset and tie it to that game with set_app_preset: it loads when the game opens and the channel goes back when the game closes.
+A voice effect (Robot, Plush toy and so on, for games) changes the voice after all of this; get_mic shows it, set_mic can turn it off, and only the person can turn one on, in the app. Turn it off before judging the voice.
 The microphone is separate: a real mic, RNNoise noise removal (strength 0 to 1), a pitch shifter, a compressor, a mic EQ, then a virtual microphone ("EarShotMixer Mic") that Discord and games record from. get_mic shows it; listen_mic measures the voice as it leaves, so ask the person to speak normally while you listen, and to stay silent for a second measurement if you want to see what noise removal leaves. For a voice, cut below 80 Hz, tame 200 to 400 Hz if it is boomy, and add 2 to 3 dB around 3 kHz for clarity; never boost above 8 kHz on a cheap mic, that is hiss. For a deeper voice, shift the pitch by -50 to -100 cents (as low as it goes) before boosting bass, and put 2 to 3 dB back around 3 kHz if words get hard to make out. The compressor raises whatever noise is left by its makeup, so set the noise removal first. The mic EQ has presets of its own, apart from the channels' (get_mic lists them): get_preset, use_preset and save_preset take channel "mic" for them. They hold the EQ only. An unsaved mic EQ is kept like a channel's when you replace it.
 The Chat channel has its own noise removal, for the other people's voices coming in (set_chat_noise_removal, off by default). It is not the mic's: that one cleans the person's own voice on the way out (set_mic).`;
 
@@ -279,7 +282,7 @@ export const TOOLS = [
   {
     name: "get_mic",
     title: "Read the microphone setup",
-    description: "Whether the virtual microphone exists (VB-CABLE) and runs, which microphone feeds it, the noise removal strength, the mic volume, the pitch shifter, the compressor, the mic EQ and its presets. loudest_point_db is the EQ curve's highest point plus the mic volume, not the level of the voice: a voice sits well below full scale, so a value over 0 does not mean it clips. listen_mic measures that, as peak_before_limiter_db.",
+    description: "Whether the virtual microphone exists (VB-CABLE) and runs, which microphone feeds it, the noise removal strength, the mic volume, the pitch shifter, the compressor, the mic EQ and its presets, and the voice effect for games others hear, if one is on. loudest_point_db is the EQ curve's highest point plus the mic volume, not the level of the voice: a voice sits well below full scale, so a value over 0 does not mean it clips. listen_mic measures that, as peak_before_limiter_db.",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -291,7 +294,7 @@ export const TOOLS = [
   {
     name: "set_mic",
     title: "Set noise removal, volume, pitch, compressor and the mic EQ",
-    description: `Changes the person's own microphone: the noise removal strength on their voice (0 none, 1 all RNNoise can; for the others' voices on the Chat channel use set_chat_noise_removal), the mic volume, the pitch shifter and the compressor (\"Loudness equalization (compressor)\" in the app; give only the values to change; that switches it on, on: false switches it off), and/or replaces the mic EQ (at most ${MAX_BANDS} bands, clamped like set_eq; an empty list removes it; an unsaved curve the person made is kept in the mic's presets as "(before agent)"). Applies at once. Leave out what should stay. The loudest_point_db it returns is the EQ curve's highest point plus the mic volume, not the voice: listen_mic measures that.`,
+    description: `Changes the person's own microphone: the noise removal strength on their voice (0 none, 1 all RNNoise can; for the others' voices on the Chat channel use set_chat_noise_removal), the mic volume, the pitch shifter and the compressor (\"Loudness equalization (compressor)\" in the app; give only the values to change; that switches it on, on: false switches it off), and/or replaces the mic EQ (at most ${MAX_BANDS} bands, clamped like set_eq; an empty list removes it; an unsaved curve the person made is kept in the mic's presets as "(before agent)"). Applies at once. Leave out what should stay. The loudest_point_db it returns is the EQ curve's highest point plus the mic volume, not the voice: listen_mic measures that. voice_effect "off" turns off the voice effect others hear; only the person can turn one on, in the app.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -299,6 +302,7 @@ export const TOOLS = [
         pitch: effectArg(PITCH_ARGS),
         compressor: effectArg(COMPRESSOR_ARGS),
         volume_db: { type: "number", minimum: -12, maximum: 12, description: "Mic volume in the app, 0 is normal. The mic EQ has no preamp: when listen_mic's peak_before_limiter_db is over 0, lower this." },
+        voice_effect: { type: "string", enum: ["off"] },
         bands: bandsArg,
       },
     },
@@ -480,6 +484,7 @@ async function call(host: AgentHost, name: string, args: Record<string, unknown>
         eq: describe(mic.eq),
         presets: ["Flat", ...mic.presets],
         loudest_point_db: tidy(round(peakDb(mic.eq) + mic.volumeDb)),
+        voice_effect: mic.effect ?? "off",
       };
     }
     case "listen_mic": {
@@ -487,7 +492,7 @@ async function call(host: AgentHost, name: string, args: Record<string, unknown>
       if (!mic.cable || !mic.on || !mic.running) throw new ToolError("the mic is off (see get_mic), there is nothing to measure");
       const averaged = await average(host.micSpectrum, seconds(args), host.micPeak);
       if (!averaged) throw new ToolError("the mic went quiet or off while listening");
-      return { seconds: seconds(args), note: "dBFS of the voice as it leaves: noise removed, pitch, compressor and EQ applied.", level_db: averaged.levelDb, peak_before_limiter_db: averaged.peakDb, bands: averaged.bands };
+      return { seconds: seconds(args), note: `dBFS of the voice as it leaves: noise removed, pitch, compressor and EQ applied.${mic.effect ? ` The voice effect ${mic.effect} is on, so this is not how the voice sounds without it.` : ""}`, level_db: averaged.levelDb, peak_before_limiter_db: averaged.peakDb, bands: averaged.bands };
     }
     case "set_mic": {
       const mic = await micWithCable();
@@ -504,6 +509,11 @@ async function call(host: AgentHost, name: string, args: Record<string, unknown>
       if (args.pitch !== undefined) change.pitch = toEffect("pitch", mic.pitch, args.pitch, PITCH_ARGS);
       if (args.compressor !== undefined) change.compressor = toEffect("compressor", mic.compressor, args.compressor, COMPRESSOR_ARGS);
       if (args.bands !== undefined) change.eq = toPreset({ ...args, preamp_db: 0 });
+      if (args.voice_effect !== undefined) {
+        if (args.voice_effect !== "off") throw new ToolError("voice_effect can only be turned \"off\" from here: the person turns one on, on the Mic page");
+        await host.voiceEffectOff();
+        if (!Object.keys(change).length) return { voice_effect: "off" };
+      }
       if (!Object.keys(change).length) throw new ToolError("nothing to change: give strength, volume_db, pitch, compressor and/or bands");
       host.setMic(change);
       const eq = change.eq ?? mic.eq;
