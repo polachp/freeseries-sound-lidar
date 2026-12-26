@@ -725,7 +725,7 @@ console.log("compressor defaults ok");
 
 // "Test mic" always starts off (issue #11): a saved `monitor` is dropped, the rest of the mic stays.
 {
-  const was = migrateMic({ list: [{ id: "a", name: "Mic" }], on: true, strength: 0.4, monitor: true });
+  const was = migrateMic({ list: [{ id: "a", name: "Mic" }], on: true, strength: 0.4, monitor: true, autoSwitch: false });
   // Issue #71: noise removal at 0 becomes the switch off, and the EQ's preamp moves into the mic volume, inside its range.
   const quiet = migrateMic({ list: [], strength: 0, volumeDb: 2, eq: { preampDb: -3.2, bands: [] } });
   if (quiet.denoise !== false || quiet.strength !== 1 || quiet.volumeDb !== -1.2 || quiet.eq?.preampDb !== 0) throw new Error(`mic preamp and noise switch: ${JSON.stringify(quiet)}`);
@@ -739,7 +739,7 @@ console.log("compressor defaults ok");
   for (const { name, preset } of MIC_BUILTIN) if (preset.preampDb !== 0 || !reservedName(name, MIC_BUILTIN) || reservedName(name)) throw new Error(`the mic's built-in ${name}`);
   if (JSON.stringify(migrateMic(quiet)) !== JSON.stringify(quiet)) throw new Error("the mic migrates once");
   if (migrateMic({ list: [], volumeDb: -10, eq: { preampDb: -6, bands: [] } }).volumeDb !== -12) throw new Error("the moved preamp stays in the volume's range");
-  if ("monitor" in was || !was.on || was.strength !== 0.4 || was.list?.length !== 1) throw new Error(`monitor dropped: ${JSON.stringify(was)}`);
+  if ("monitor" in was || "autoSwitch" in was || !was.on || was.strength !== 0.4 || was.list?.length !== 1) throw new Error(`monitor dropped: ${JSON.stringify(was)}`);
   // Issue #100: settings from the version with voice effects load through an import too, without them and with the rest as it was.
   const plain = importSettings(JSON.stringify({ app: "EarShotMixer", settings: { mic: { ...was, pitch: { on: true, cents: -80 }, library: [{ name: "Mine", preset: tuned.eq }] } } }));
   const effects = importSettings(JSON.stringify({ app: "EarShotMixer", settings: { mic: { ...plain.mic, effect: "robot", effectApps: [{ exe: "discord.exe", name: "Discord" }] } } }));

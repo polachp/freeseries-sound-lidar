@@ -686,3 +686,11 @@ The full scale notice is one component (`OverNotice`). Its words differ on purpo
 Pitch goes from -100 to +100 cents, before -300 to +300. The slider, `set_mic` and the engine's mic path (`PitchSettings::in_range`) hold to it, and a saved value outside loads at the nearest end. The shifter itself is still tested an octave each way.
 
 Checked: `check.ps1` and all journeys on the mock backend, `mic-presets` among them. **Not checked:** the built-in mic presets on a real voice (their numbers are a first guess nobody has heard), a real agent over the endpoint, and the installed app.
+
+## One switch for outputs and microphones (2026-12-26, issue #102)
+
+With the headset off, the output moved to the speakers and the mic stayed on the headset, until one was picked by hand. The mic had a switch of its own ("Switch microphones automatically"), on by default, and it was off in the owner's settings while the output's was on. Who switched it off, and when, is not known. How the app learns that the headset is off is the same for both, and `pickMic` was right.
+
+Now there is one setting, "Switch outputs and microphones automatically", shown in Devices and in Mic. The output's value is the one that counts; the mic's old one is dropped on load. So whoever had it on for the mic and off for the outputs has it off for both. The two lists and what is picked by hand stay separate.
+
+Checked: `check.ps1` and the journeys on the mock backend, `headset-off-mic` among them, which fails without the change. **Not checked:** the installed app with a real headset switched off and on.
