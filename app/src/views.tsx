@@ -14,8 +14,6 @@ import type { EarAnswer, EarPoint } from "./eartest";
 import { COMPRESSOR_LIMITS, DEFAULT_COMPRESSOR, DEFAULT_PITCH, PITCH_LIMITS, exportSettings, freeName, importSettings, reservedName, settingsSummary } from "./store";
 import { CLIP_DB, SOFTEN_DEFAULT, STEPS, correct, curve, outOfOrder, quietLevel, overNow, soften, softenAt, softenLabel, softenPercent, toDb, tune, voiceLevel, volumeBelow } from "./micsetup";
 import type { Levels, Over, Soften, Tuned } from "./micsetup";
-import { VoiceEffectCard } from "./VoiceEffects";
-import type { VoiceApp, VoiceEffect, VoiceState } from "./voice";
 import type { Correction, Fader, NamedPreset, Saved, SavedChannel, SavedMic, SavedOutput } from "./store";
 import type { ScreenMode, ScreenSettings } from "./screen";
 import { eqIsWhy, holdLevels } from "./headroom";
@@ -3290,7 +3288,7 @@ function CompressorStrip(p: {
   reduction(): Promise<number>;
   onChange(settings: Compressor): void;
   /** The mic's: worded for a voice, with the voice setup, which takes the sliders' place while it runs. */
-  mic?: { voice?: Soften; setup: React.ReactNode; onSetUp(): void; /** A voice effect is on: the setup would measure that. */ effect: boolean };
+  mic?: { voice?: Soften; setup: React.ReactNode; onSetUp(): void };
 }) {
   const { settings, mic } = p;
   const reduction = useReduction(p.reduction, p.playing && settings.on);
@@ -3320,10 +3318,10 @@ function CompressorStrip(p: {
       {mic && !mic.setup && (
         <div className="effect-setup">
           <span>
-            Set it by your voice <small>{mic.effect ? "Turn the voice effect off first" : "From four short takes of your voice"}</small>
+            Set it by your voice <small>From four short takes of your voice</small>
           </span>
           {/* Works with the compressor off too: the setup switches it on. */}
-          <button className="button" disabled={!p.playing || mic.effect} onClick={mic.onSetUp} title={mic.effect ? "Turn the voice effect off first" : p.playing ? "Soften loud sounds, boost and mic volume, from four short takes of your voice" : "Switch the mic on first"}>
+          <button className="button" disabled={!p.playing} onClick={mic.onSetUp} title={p.playing ? "Soften loud sounds, boost and mic volume, from four short takes of your voice" : "Switch the mic on first"}>
             Tune to my voice
           </button>
         </div>
@@ -3576,11 +3574,6 @@ export function Mic(p: {
   listenOn: string | null;
   testing: boolean;
   onTesting(on: boolean): void;
-  /** The voice effect others hear. */
-  voice: VoiceState;
-  onEffect(effect: VoiceEffect): void;
-  onVoice(on: boolean): void;
-  allowable(): Promise<VoiceApp[]>;
 }) {
   const [checked, setChecked] = useState(false);
   const mics = p.mics.filter((d) => !isCable(d)); // the cable's own output is what apps listen to, not a mic to clean
@@ -3611,10 +3604,9 @@ export function Mic(p: {
     settled.current = performance.now() + 200;
     setOver(null);
   }, [p.mic.eq, p.mic.volumeDb, p.mic.compressor, p.mic.pitch, p.mic.denoise, p.mic.strength, p.inUse, running]);
-  // The voice setup ends (and puts back what it changed) when the mic stops, another one takes over or a voice effect
-  // comes on, which it would measure instead of the voice.
+  // The voice setup ends (and puts back what it changed) when the mic stops or another one takes over.
   const [settingUp, setSettingUp] = useState(false);
-  useEffect(() => setSettingUp(false), [running, p.inUse, p.voice.on]);
+  useEffect(() => setSettingUp(false), [running, p.inUse]);
   const db = Math.min(0, Math.max(METER_FLOOR_DB, toDb(peak))); // what leaves is never over 0: the limiter
   const { pitch, compressor } = p.mic;
   const setPitch = (change: Partial<MicPitch>) => p.onMic({ ...p.mic, pitch: { ...pitch, ...change } });
@@ -3725,8 +3717,6 @@ export function Mic(p: {
         </section>
       </div>
 
-      <VoiceEffectCard effect={p.mic.effect} apps={p.mic.effectApps} state={p.voice} playing={running} onEffect={p.onEffect} onApps={(effectApps) => p.onMic({ ...p.mic, effectApps })} onSwitch={p.onVoice} allowable={p.allowable} />
-
       {p.mic.on && p.status.error && <p className="notice notice-below">{p.status.error}</p>}
       <p className="hint hint-below mic-hint">
         {running ? (
@@ -3767,7 +3757,6 @@ export function Mic(p: {
           voice: p.mic.voice,
           setup: settingUp && <VoiceSetup mic={p.mic} inputLevel={p.inputLevel} outputTap={outputTap} onMic={p.onMic} onClose={() => setSettingUp(false)} />,
           onSetUp: () => setSettingUp(true),
-          effect: !!p.voice.on,
         }}
       />
       <p className="hint">The virtual microphone is VB-CABLE by VB-Audio Software, www.vb-cable.com. VB-CABLE is donationware; all participations are welcome.</p>

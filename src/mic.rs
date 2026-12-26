@@ -11,7 +11,6 @@ use crate::native::{at_rate, device, enumerator, format_of, CAPTURE_BUFFER_HNS, 
 use crate::spectrum::Tap;
 use crate::effects::{Compressor, CompressorSettings, Pitch, PitchSettings};
 use crate::wasapi::{join_pro_audio, Feed, Tuning};
-use crate::voicefx::{Voice, VoiceEffect};
 use crate::denoise::{Denoiser, Gate, FRAME, RATE as RNNOISE_RATE};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -42,8 +41,6 @@ pub struct Settings {
     pub pitch: PresetCell<PitchSettings>,
     pub compressor: PresetCell<CompressorSettings>,
     pub eq: PresetCell,
-    /// A voice effect for games. It is the shell's to say when it is off (`voice.rs`); nothing saves it.
-    pub effect: PresetCell<Option<VoiceEffect>>,
     /// The voice as it leaves, but before the limiter: over 1.0 is what the limiter has to bend.
     pub meter: PeakMeter,
     /// How many dB the compressor turned the voice down by, at most, since someone last looked.
@@ -58,7 +55,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { strength: AtomicU32::new(1f32.to_bits()), gain: AtomicU32::new(1f32.to_bits()), pitch: PresetCell::default(), compressor: PresetCell::default(), eq: PresetCell::default(), effect: PresetCell::default(), meter: PeakMeter::default(), reduction: PeakMeter::default(), input: PeakMeter::default(), analysing: AtomicBool::new(false), tap: Mutex::new(Tap::default()) }
+        Settings { strength: AtomicU32::new(1f32.to_bits()), gain: AtomicU32::new(1f32.to_bits()), pitch: PresetCell::default(), compressor: PresetCell::default(), eq: PresetCell::default(), meter: PeakMeter::default(), reduction: PeakMeter::default(), input: PeakMeter::default(), analysing: AtomicBool::new(false), tap: Mutex::new(Tap::default()) }
     }
 }
 
@@ -178,52 +175,12 @@ struct Running {
 }
 
 /// The recording end of the cable `into` plays into: the capture endpoint of the same driver.
-unsafe fn virtual_mic(into: &IMMDevice) -> Option<IMMDevice> {
+unsafe fn virtual_mic(into: &IMMDevice) -> Option<IAudioEndpointVolume> {
     let driver = |d: &IMMDevice| d.OpenPropertyStore(STGM_READ).and_then(|s| s.GetValue(&PKEY_DeviceInterface_FriendlyName)).map(|v| v.to_string()).ok();
     let ours = driver(into)?;
     let all = enumerator().ok()?.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE).ok()?;
-    (0..all.GetCount().ok()?).filter_map(|i| all.Item(i).ok()).find(|d| driver(d).as_deref() == Some(ours.as_str()))
-}
-
-/// An app that records from the virtual microphone right now.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub struct Recorder {
-    pub name: String,
-    /// Its executable's file name in lower case. None when Windows won't say, so nobody can vouch for it.
-    pub exe: Option<String>,
-}
-
-/// Who listens to the virtual microphone of the cable `into` plays into. Reads Windows' list of
-/// recording sessions; opens no stream. An error means nobody knows.
-pub fn recorders(into: &str) -> Result<Vec<Recorder>, String> {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let mic = virtual_mic(&device(into)?).ok_or("the virtual microphone isn't there")?;
-        let scan = || -> windows::core::Result<Vec<u32>> {
-            let sessions = mic.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)?.GetSessionEnumerator()?;
-            let mut pids = Vec::new();
-            for i in 0..sessions.GetCount()? {
-                let session: IAudioSessionControl2 = sessions.GetSession(i)?.cast()?;
-                if session.GetState()? == AudioSessionStateActive {
-                    pids.push(session.GetProcessId()?);
-                }
-            }
-            Ok(pids)
-        };
-        let mut pids = scan().map_err(|e| e.to_string())?;
-        pids.sort_unstable();
-        pids.dedup();
-        Ok(pids
-            .into_iter()
-            .filter(|pid| *pid != std::process::id())
-            .map(|pid| {
-                let path = crate::routing::executable_of(pid);
-                let file = path.as_ref().and_then(|p| std::path::Path::new(p).file_name()).map(|f| f.to_string_lossy().into_owned());
-                let name = path.as_deref().and_then(crate::routing::description_of).or(file.clone()).unwrap_or_else(|| "An unknown app".into());
-                Recorder { name, exe: file.map(|f| f.to_lowercase()) }
-            })
-            .collect())
-    }
+    let d = (0..all.GetCount().ok()?).filter_map(|i| all.Item(i).ok()).find(|d| driver(d).as_deref() == Some(ours.as_str()))?;
+    d.Activate(CLSCTX_ALL, None).ok()
 }
 
 /// Windows' level on the virtual mic cuts the voice after all our processing: Discord's automatic
@@ -252,7 +209,7 @@ unsafe fn open(from: &str, into: &str, monitor: Option<&str>) -> Result<Running,
     let (input, in_format) = format_of(&capture)?;
     let cable = device(into)?;
     let render: IAudioClient = cable.Activate(CLSCTX_ALL, None).map_err(|e| e.to_string())?;
-    let virtual_mic = virtual_mic(&cable).and_then(|d| d.Activate(CLSCTX_ALL, None).ok());
+    let virtual_mic = virtual_mic(&cable);
     let (output, out_format) = format_of(&render)?;
     // RNNoise wants 48 kHz: Windows converts a mic or cable that runs at another rate.
     let (convert_in, convert_out) = (at_rate(in_format, RNNOISE_RATE), at_rate(out_format, RNNOISE_RATE));
@@ -322,9 +279,7 @@ unsafe fn run(s: Running, settings: &Settings, stop: &AtomicBool) -> Result<(), 
     let mut denoiser = Denoiser::default();
     let mut gate = Gate::new();
     let mut clean = [0f32; FRAME];
-    let mut voice = Voice::new(settings.effect.get(), s.rate as f32);
-    let mut own_pitch = settings.pitch.get().in_range();
-    let mut pitch = Pitch::new(&own_pitch);
+    let mut pitch = Pitch::new(&settings.pitch.get().in_range());
     let mut compressor = Compressor::new(&settings.compressor.get(), s.rate as f32, 1);
     let mut eq = Eq::new(&settings.eq.get(), s.rate as f64, 1);
     let mut monitor_q: Vec<f32> = Vec::new(); // mono, waiting for the monitor
@@ -367,7 +322,7 @@ unsafe fn run(s: Running, settings: &Settings, stop: &AtomicBool) -> Result<(), 
             }
         }
         // Whole frames through RNNoise (it counts in 16-bit units), the strength's share of the raw
-        // voice added back (delayed to line up), the pitch, the compressor, the mic EQ, a voice effect, then out to
+        // voice added back (delayed to line up), the pitch, the compressor, the mic EQ, then out to
         // every cable channel. The compressor sits before the EQ so a bass boost doesn't set it off, and
         // the volume comes after it, or turning the mic up would mostly be turned back down.
         let (strength, gain) = (settings.strength(), settings.gain());
@@ -375,10 +330,7 @@ unsafe fn run(s: Running, settings: &Settings, stop: &AtomicBool) -> Result<(), 
             eq.retune(&preset);
         }
         if let Some(changed) = settings.pitch.take_changed() {
-            own_pitch = changed.in_range();
-        }
-        if let Some(effect) = settings.effect.take_changed() {
-            voice.set(effect);
+            pitch.retune(&changed.in_range());
         }
         if let Some(changed) = settings.compressor.take_changed() {
             compressor.retune(&changed);
@@ -387,7 +339,6 @@ unsafe fn run(s: Running, settings: &Settings, stop: &AtomicBool) -> Result<(), 
         let mut taken = 0;
         for frame in pending.chunks_exact(FRAME) {
             clean_frame(&mut denoiser, &mut gate, frame, &mut clean, strength);
-            pitch.retune(&voice.pitch(own_pitch, FRAME));
             pitch.process(&mut clean);
             settings.reduction.feed(&[compressor.process(&mut clean)]);
             settings.input.feed(&[compressor.take_input()]);
@@ -396,7 +347,6 @@ unsafe fn run(s: Running, settings: &Settings, stop: &AtomicBool) -> Result<(), 
             }
             eq.process(&mut clean);
             settings.meter.feed(&clean); // before the limiter, or nothing could tell how far over the voice went
-            voice.process(&mut clean); // after the meter: it and its warning are about the voice, not the effect
             eq::limit(&mut clean);
             settings.tap(&clean, s.rate);
             q.extend(clean.iter().flat_map(|&x| std::iter::repeat_n(x, s.out_ch)));

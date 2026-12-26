@@ -9,7 +9,6 @@ pub mod effects;
 pub mod eq;
 pub mod routing;
 pub mod spectrum;
-pub mod voicefx;
 pub mod mic;
 pub mod native;
 pub mod probe;

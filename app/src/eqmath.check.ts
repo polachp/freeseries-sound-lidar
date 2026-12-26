@@ -206,7 +206,7 @@ const setup = { loud: false, saves: true };
 const outputFader = { volume: 1, muted: false };
 let chat: Record<string, unknown> | null = null; // the Chat channel, once a check adds it
 const chatSet: number[] = [];
-let mic = { strength: 1, volumeDb: 0, pitch: DEFAULT_PITCH, compressor: DEFAULT_COMPRESSOR, presetName: "Flat", eq: { preampDb: 0, bands: [] } as ReturnType<typeof toPreset>, presets: ["Clear voice"], effect: "Robot" as string | null };
+let mic = { strength: 1, volumeDb: 0, pitch: DEFAULT_PITCH, compressor: DEFAULT_COMPRESSOR, presetName: "Flat", eq: { preampDb: 0, bands: [] } as ReturnType<typeof toPreset>, presets: ["Clear voice"] };
 const micCalls: unknown[] = [];
 const host = {
   state: () => ({ running: true, bypass: false, ...setup, headsets: [{ name: "G535", status: "Off" }], channels: [{ key: "main", label: "Game", presetName: "Flat", preset: { preampDb: 0, bands: [] }, sampleRate: 48000, volume: 1, muted: false }, ...(chat ? [chat] : [])], output: { name: "Arctis", correction: null, spatial: false, presets: {}, earTest: { date: "2026-12-18", correction: null, points: [{ hz: 63, deviationDb: 4.5, limited: false }] }, ...outputFader }, device: { name: "EarShotMixer", spatial: true }, headset: { model: "Arctis Nova Pro Wireless", settings: { "Noise cancelling": "On" }, battery: "72 %" }, presets: ["Footsteps"], apps: [{ name: "Game.exe", open: true, channel: "Game", preset: null }], comparison: null }),
@@ -223,7 +223,6 @@ const host = {
   setDevicePreset: (channel: string, name: string | null) => void rules.push([channel, name]),
   setAppPreset: (app: string, name: string | null) => void appRules.push([app, name]),
   mic: async () => ({ cable: true, on: true, running: true, error: null, device: "Arctis", devices: ["Arctis"], ...mic }),
-  voiceEffectOff: async () => void (mic = { ...mic, effect: null }),
   setMic: (change: Partial<typeof mic>) => void (mic = { ...mic, ...change }),
   spectrum: async (bands: number, channel?: { key: string; afterEq: boolean }) => (listened.push(channel), new Array(bands).fill(channel?.afterEq === false ? -30 : -20)),
   mixPeak: async () => mixPeaks.shift() ?? 0.5,
@@ -282,10 +281,6 @@ const deep = await tool("set_mic", { pitch: { cents: -4000 }, compressor: { thre
 if (deep.error || JSON.stringify(mic.pitch) !== JSON.stringify({ on: true, cents: -100 })) throw new Error(`set_mic pitch: ${JSON.stringify(mic.pitch)}`);
 if (!mic.compressor.on || mic.compressor.thresholdDb !== -30 || mic.compressor.ratio !== DEFAULT_COMPRESSOR.ratio || mic.strength !== 0.6) throw new Error(`set_mic compressor: ${JSON.stringify(mic.compressor)}`);
 if ((await tool("get_mic", {})).compressor.threshold_db !== -30) throw new Error("get_mic shows the compressor");
-// A voice effect: an agent reads it and turns it off, and has no way to turn one on. A refused call changes nothing else.
-if ((await tool("get_mic", {})).voice_effect !== "Robot" || !(await tool("listen_mic", { seconds: 1 })).note.includes("Robot")) throw new Error("get_mic and listen_mic name the effect");
-for (const on of ["Robot", "on", true]) if (!(await tool("set_mic", { voice_effect: on, volume_db: 5 })).error || mic.effect !== "Robot" || Number(mic.volumeDb) === 5) throw new Error(`set_mic must refuse voice_effect ${on}`);
-if ((await tool("set_mic", { voice_effect: "off" })).voice_effect !== "off" || mic.effect !== null || (await tool("get_mic", {})).voice_effect !== "off") throw new Error("set_mic turns the effect off");
 // A channel's compressor is its own: found by label, the rest at its defaults, and the mic's stays as it was.
 const squeezed = await tool("set_compressor", { channel: "Game", ratio: 5000, makeup_db: 9 });
 if (squeezed.error || JSON.stringify(compressed) !== JSON.stringify([["main", { ...DEFAULT_COMPRESSOR, on: true, ratio: 10, makeupDb: 9 }]])) throw new Error(`set_compressor: ${JSON.stringify([squeezed, compressed])}`);
@@ -745,6 +740,10 @@ console.log("compressor defaults ok");
   if (JSON.stringify(migrateMic(quiet)) !== JSON.stringify(quiet)) throw new Error("the mic migrates once");
   if (migrateMic({ list: [], volumeDb: -10, eq: { preampDb: -6, bands: [] } }).volumeDb !== -12) throw new Error("the moved preamp stays in the volume's range");
   if ("monitor" in was || !was.on || was.strength !== 0.4 || was.list?.length !== 1) throw new Error(`monitor dropped: ${JSON.stringify(was)}`);
+  // Issue #100: settings from the version with voice effects load through an import too, without them and with the rest as it was.
+  const plain = importSettings(JSON.stringify({ app: "EarShotMixer", settings: { mic: { ...was, pitch: { on: true, cents: -80 }, library: [{ name: "Mine", preset: tuned.eq }] } } }));
+  const effects = importSettings(JSON.stringify({ app: "EarShotMixer", settings: { mic: { ...plain.mic, effect: "robot", effectApps: [{ exe: "discord.exe", name: "Discord" }] } } }));
+  if (JSON.stringify(effects) !== JSON.stringify(plain) || effects.mic.pitch.cents !== -80 || effects.mic.library.length !== 1) throw new Error(`voice effects dropped: ${JSON.stringify(effects.mic)}`);
 }
 console.log("mic test ok");
 
@@ -964,11 +963,3 @@ import { alertSteps, batteryBeside, batteryLabel, batteryOf, batteryWords, isOff
   if (alertSteps(8) !== "This headset reports its battery in steps: 25 %, 13 %, 0 %. 20 % warns at 13 %; 10 % and 5 % warn together at 0 %.") throw new Error(alertSteps(8));
 }
 console.log("battery ok");
-
-// The voice effects: apps by executable, each once and not those already allowed; an effect from a newer version
-// falls back to the default, and whether one is on is never in the settings.
-import { allowable, exeOf } from "./voice.ts";
-if (exeOf("C:\\Games\\CS2.exe") !== "cs2.exe" || exeOf("") !== "") throw new Error("exeOf");
-const openNowApps = [{ name: "Discord", path: "C:\\a\\Discord.exe" }, { name: "CS2", path: "D:\\cs2.exe" }, { name: "CS2", path: "D:\\CS2.exe" }, { name: "?", path: "" }];
-if (JSON.stringify(allowable(openNowApps, [{ exe: "discord.exe", name: "Discord" }])) !== '[{"exe":"cs2.exe","name":"CS2"}]') throw new Error("allowable");
-if (migrateMic({ list: [], effect: "ghost" }).effect !== undefined || migrateMic({ list: [], effect: "giant" }).effect !== "giant") throw new Error("migrateMic: the selected effect");

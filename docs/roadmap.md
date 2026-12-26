@@ -686,24 +686,3 @@ The full scale notice is one component (`OverNotice`). Its words differ on purpo
 Pitch goes from -100 to +100 cents, before -300 to +300. The slider, `set_mic` and the engine's mic path (`PitchSettings::in_range`) hold to it, and a saved value outside loads at the nearest end. The shifter itself is still tested an octave each way.
 
 Checked: `check.ps1` and all journeys on the mock backend, `mic-presets` among them. **Not checked:** the built-in mic presets on a real voice (their numbers are a first guess nobody has heard), a real agent over the endpoint, and the installed app.
-
-## Voice effects for games (2026-12-26, issue #96)
-
-Robot, Walkie-talkie, Plush toy, Cartoon, Giant and Megaphone, on the mic only (`src/voicefx.rs`). Variant B with dropdown D of the mockups, picked by the owner: the dropdown on the Mic page only selects, a switch beside it turns the effect on.
-
-- **The sound.** The effect is the last thing before the mic's limiter, after the meter, so the level and the "too loud" notice stay about the voice. Plush toy (+8 semitones), Cartoon (+4, wobbling 90 cents at 6 Hz) and Giant (-6) use the mic's one pitch shifter in place of the user's Pitch, so the two delays don't add up. From the shifter's constants that is at most 17.4, 16.0 and 14.3 ms; the other three add none. The formants move along, which is wanted here.
-- **Off unless it is surely fine.** The state is the shell's (`voice.rs`), in memory only: off after every start, and it holds while the window is hidden. While one is on, Windows' list of recording sessions on the virtual mic is read every 250 ms. An active session of an app whose executable isn't allowed turns it off; so does one Windows won't name, and a list that can't be read. The same look comes before turning one on. A list of allowed apps and not of meeting apps, because a meeting in a browser or through Citrix has that program's name. Discord is allowed from the start.
-- **Can't be missed.** An amber banner on every page, the Mic row and "Mic live as Robot" in the sidebar, the mic button of the quick controls, an amber tray icon with a tooltip, and the tag: an always-on-top window that never takes the focus. When an app ends the effect, the tag says which one for 5 s and Windows shows a notification.
-- "Tune to my voice" is blocked while an effect is on, and one that comes on ends it. An agent reads the effect in `get_mic` and can only turn it off (`set_mic`). There is no hotkey for it.
-
-Measured offline with `micfile` (EFFECT=, noise removal 0.8) on five Windows voices at 48 kHz: the loudness stays within 4 dB of the voice that went in, and the highest peak before the limiter was -0.8 dBFS, so nothing clipped. The tests run every effect on a synthetic voice at three levels, silence, and switching while talking.
-
-Checked in a development build with audio stopped: the tag opens at the top of the main screen, topmost, and the window in front keeps the focus, a running game among them; "Turn off" in the tag works. Reading who records from the real virtual mic took 4 ms a look, about 1.6 % of one core while an effect is on, none otherwise.
-
-**Unproven:** nobody has heard an effect yet, on a real voice or through Discord, whose own noise suppression may eat the crackle or the robot. Auto-off has only been tested on made-up lists of apps: no real app opened the mic while an effect was on, Teams, Webex and Citrix included. Not seen: the amber tray icon, the notification, the tag over a borderless game, the delay through the real cable.
-
-## The Walkie-talkie effect without its beep (2026-12-26, issue #98)
-
-The owner did not want the beep after each sentence, so it is gone. The narrow band, the distortion and the crackle are as they were, and the crackle still runs on for 350 ms after a sentence. The dropdown now says "Thin and crackly".
-
-Checked: a test of the crackle after a sentence and of the silence after it, `check.ps1` and all journeys on the mock backend. **Unproven:** nobody has listened to it on a real voice since the change.

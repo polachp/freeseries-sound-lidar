@@ -1,6 +1,4 @@
 import type { Compressor, LearnedRule, MicPitch, Preset } from "./api";
-import { VOICE_EFFECTS } from "./voice.ts";
-import type { VoiceApp, VoiceEffect } from "./voice";
 import { BUILTIN } from "./builtin.ts";
 import { isBroadcast, sameDevice } from "./devices.ts";
 import type { EarPoint } from "./eartest.ts";
@@ -58,10 +56,6 @@ export interface SavedMic {
   eq: Preset;
   /** As a channel's. */
   agent?: true;
-  /** The voice effect that is selected. Never whether it is on: after a start it is off. */
-  effect: VoiceEffect;
-  /** The apps that may hear one; any other that opens the mic turns it off. */
-  effectApps: VoiceApp[];
   /** The mic's own presets, apart from the channels': what suits headphones doesn't suit a voice. Their preamp is 0. */
   library: NamedPreset[];
 }
@@ -201,7 +195,7 @@ export interface SettingsStore {
   text(unreadable: Unreadable): string;
 }
 
-const EMPTY: Saved = { source: null, outputs: [], removed: [], running: false, autoSwitch: true, chosen: null, hotkeys: true, hotkeyKeys: {}, widget: { on: false, places: [] }, channels: {}, balance: 0, outputFader: { volume: 1, muted: false }, bypass: false, loud: false, library: [], assignments: {}, appPresets: {}, held: {}, dial: true, display: true, screen: DEFAULT_SCREEN, headsetSettings: {}, learned: [], checkHidden: [], batteryAlerts: {}, lowTold: {}, agent: false, agentToken: "", mic: { list: [], chosen: null, autoSwitch: true, on: false, denoise: true, strength: 1, volumeDb: 0, pitch: DEFAULT_PITCH, compressor: DEFAULT_COMPRESSOR, presetName: "Flat", eq: FLAT, library: [], effect: "robot", effectApps: [{ exe: "discord.exe", name: "Discord" }] }, updates: { auto: false, checked: 0, latest: null }, unreadable: null };
+const EMPTY: Saved = { source: null, outputs: [], removed: [], running: false, autoSwitch: true, chosen: null, hotkeys: true, hotkeyKeys: {}, widget: { on: false, places: [] }, channels: {}, balance: 0, outputFader: { volume: 1, muted: false }, bypass: false, loud: false, library: [], assignments: {}, appPresets: {}, held: {}, dial: true, display: true, screen: DEFAULT_SCREEN, headsetSettings: {}, learned: [], checkHidden: [], batteryAlerts: {}, lowTold: {}, agent: false, agentToken: "", mic: { list: [], chosen: null, autoSwitch: true, on: false, denoise: true, strength: 1, volumeDb: 0, pitch: DEFAULT_PITCH, compressor: DEFAULT_COMPRESSOR, presetName: "Flat", eq: FLAT, library: [] }, updates: { auto: false, checked: 0, latest: null }, unreadable: null };
 
 /** 0.1.x stored a single route with one global preset. */
 function fromRoute(raw: Record<string, any>): Record<string, any> {
@@ -415,7 +409,8 @@ export function openNow(seen: Record<string, number>, listed: string[]): Record<
 /** Mic settings from older versions. 0.3.x had a switch for the noise, and until 2026-12-19 there was one mic, not a list. */
 export function migrateMic(raw: Record<string, any>): Partial<SavedMic> {
   // `monitor` ("Hear yourself") was saved until issue #11; "Test mic" now always starts off.
-  const { suppress, device, deviceName, monitor: _, ...mic } = raw;
+  // `effect` and `effectApps` are from the voice effects, which are gone.
+  const { suppress, device, deviceName, monitor: _, effect: _effect, effectApps: _apps, ...mic } = raw;
   if (suppress !== undefined) mic.strength = suppress ? 1 : 0;
   if (!mic.list && isBroadcast(deviceName) && mic.strength === 0) mic.strength = 1; // set by us for that mic, not by the person
   // Until issue #71 the noise removal had no switch, 0 was off; and the mic EQ had a preamp, the same gain as the mic volume beside it.
@@ -428,7 +423,6 @@ export function migrateMic(raw: Record<string, any>): Partial<SavedMic> {
   if (mic.pitch) mic.pitch = { ...mic.pitch, cents: Math.min(PITCH_LIMITS[1], Math.max(PITCH_LIMITS[0], mic.pitch.cents)) };
   // Until issue #93 the mic had no presets: a curve from then is unsaved, so loading a preset keeps it first.
   if (mic.eq && (mic.presetName ?? "Flat") === "Flat") mic.presetName = editedName("Flat", mic.eq);
-  if (!VOICE_EFFECTS.some((e) => e.key === mic.effect)) delete mic.effect; // from a newer version
   if (mic.list) return mic;
   return { ...mic, list: device ? [{ id: device, name: deviceName ?? "" }] : [] };
 }
