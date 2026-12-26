@@ -113,7 +113,7 @@ unsafe fn roget(class: *mut c_void, iid: &GUID, out: *mut *mut c_void) -> window
     unsafe { raw(class, iid, out).ok() }
 }
 
-fn executable_of(pid: u32) -> Option<String> {
+pub(crate) fn executable_of(pid: u32) -> Option<String> {
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buffer = [0u16; 1024];
@@ -202,7 +202,7 @@ impl AppRouting for WindowsRouting {
 }
 
 /// The "File description" of an executable's version resource: what Task Manager shows as the app's name.
-fn description_of(path: &str) -> Option<String> {
+pub(crate) fn description_of(path: &str) -> Option<String> {
     use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
     unsafe {
         let path = HSTRING::from(path);

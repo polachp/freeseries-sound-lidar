@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import appIcon from "../src-tauri/icons/128x128.png";
-import type { About, AgentApi, CheckApi, HeadsetApi, LearnedHeadset, HeadsetFeatures, HeadsetState, AppsApi, AutoEqApi, Device, EngineApi, HotkeyApi, InfoApi, LogApi, LogEntry, MicApi, MicSnapshot, Preset, SetupApi, StartupApi, Status, TrayApi, WindowApi } from "./api";
+import type { About, AgentApi, CheckApi, HeadsetApi, LearnedHeadset, HeadsetFeatures, HeadsetState, AppsApi, AutoEqApi, Device, EngineApi, HotkeyApi, InfoApi, LogApi, LogEntry, MicApi, MicSnapshot, Preset, SetupApi, StartupApi, Status, TrayApi, VoiceApi, WindowApi } from "./api";
 import { quickRow, trayPick } from "./tray";
 import type { QuickState } from "./tray";
 import { hotkeysWith } from "./hotkeys";
@@ -15,6 +15,8 @@ import { HeadsetCheck } from "./HeadsetCheck";
 import { useScreen } from "./screen";
 import type { AgentHost } from "./agent";
 import { DEFAULT_CHANNEL, DEFAULT_COMPRESSOR, FLAT, changeOutputs, dropRules, editedName, followApps, followOutput, openNow, freeName, keepPlace, keepUnsaved, micSound, onThisPc, plannedNoiseRemoval, pushUndo, withMicSound } from "./store";
+import { VoiceBanner, useVoice } from "./VoiceEffects";
+import { allowable, voiceEffect } from "./voice";
 import type { NamedPreset, Saved, SavedMic, SavedOutput, SettingsStore, Sound, UndoStep } from "./store";
 import { levelMatch, skippedText } from "./eqmath";
 import { checkedToday, isNewer } from "./updates";
@@ -52,6 +54,7 @@ interface AppProps {
   mic: MicApi;
   tray: TrayApi;
   check: CheckApi;
+  voice: VoiceApi;
   autoEq: AutoEqApi;
   settings: SettingsStore;
   /** A development build sits next to the installed app, so it must not start playing by itself. */
@@ -292,6 +295,12 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
     const poll = setInterval(check, 1000);
     return () => clearInterval(poll);
   }, [p.mic, mic.on]);
+  // A voice effect is the shell's to turn on and off; the settings hold only which one is selected and who may hear it.
+  const voice = useVoice(p.voice);
+  const allowed = mic.effectApps.map((a) => a.exe).join("|");
+  useEffect(() => void p.voice.setAllowed(allowed ? allowed.split("|") : []).catch(() => {}), [p.voice, allowed]);
+  const setVoice = (effect: SavedMic["effect"] | null) => void p.voice.set(effect).catch(() => {});
+  const effectOff = () => setVoice(null);
   // At the start too, on or off: which mics are there decides which one is used, and the quick controls show them.
   const onMicPage = view === "mic";
   useEffect(() => void p.mic.listMics().then(setMics, () => {}), [p.mic, onMicPage, mic.on]);
@@ -604,6 +613,7 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
     output: quickRow(virtual ? outputRail : [], listening, chosenOutput, outputOff ? { state: "idle", word: "Headset off" } : status.state === "running" ? { state: "active", word: "Active" } : status.state === "reconnecting" ? { state: "fault", word: "No sound", error: status.error } : { state: "idle", word: "Stopped" }),
     mic: quickRow(cable ? micRail : [], micInUse, mic.chosen, !mic.on ? { state: "idle", word: "Off" } : micOff ? { state: "idle", word: "Headset off" } : micStatus.error ? { state: "fault", word: "Mic failed", error: micStatus.error } : micLive ? { state: "active", word: "Active" } : { state: "idle", word: "Mic starting" }),
     micOn: cable && micInUse ? mic.on : null,
+    effect: voice.on && voiceEffect(voice.on).name,
   };
   const quickKey = JSON.stringify(quick);
   useEffect(() => void p.tray.setQuick(JSON.parse(quickKey)).catch(() => {}), [p.tray, quickKey]);
@@ -703,13 +713,14 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
     },
     mic: async () => {
       const list = (await p.mic.listMics().catch(() => [])).filter((d) => !isCable(d));
-      return { cable: !!cable, on: mic.on, running: micStatus.running, error: micStatus.error, device: list.find((d) => d.id === micInUse)?.name ?? null, devices: list.map((d) => d.name), strength, volumeDb: mic.volumeDb, pitch: mic.pitch, compressor: mic.compressor, presetName: mic.presetName, eq: mic.eq, presets: micPresets.map((n) => n.name) };
+      return { cable: !!cable, on: mic.on, running: micStatus.running, error: micStatus.error, device: list.find((d) => d.id === micInUse)?.name ?? null, devices: list.map((d) => d.name), strength, volumeDb: mic.volumeDb, pitch: mic.pitch, compressor: mic.compressor, presetName: mic.presetName, eq: mic.eq, presets: micPresets.map((n) => n.name), effect: voice.on && voiceEffect(voice.on).name };
     },
     // Strength 0 is the switch off; the slider keeps its place for when it is switched on again.
     setMic: ({ strength, eq, ...change }) => {
       setMicSettings((m) => ({ ...m, ...change, ...(strength !== undefined && { denoise: strength > 0, strength: strength || m.strength }) }));
       if (eq) loadPreset("mic", { name: eq.bands.length ? "Agent" : "Flat", preset: eq }, "before agent", eq.bands.length ? true : undefined);
     },
+    voiceEffectOff: () => p.voice.set(null),
     micSpectrum: async (bands) => {
       p.mic.setAnalysing(true);
       clearTimeout(micAnalyserOff.current);
@@ -833,7 +844,7 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
     );
   };
 
-  const navButton = (to: View, label: React.ReactNode, extra?: { current?: boolean; detail?: string; /** An amber dot, and what it is about. */ alert?: string; color?: string; icon?: keyof typeof NAV_ICONS; onClick?(): void }) => (
+  const navButton = (to: View, label: React.ReactNode, extra?: { current?: boolean; detail?: string; /** The voice effect others hear, in amber. */ effect?: string | null; /** An amber dot, and what it is about. */ alert?: string; color?: string; icon?: keyof typeof NAV_ICONS; onClick?(): void }) => (
     <button
       key={typeof label === "string" ? label : to}
       className="nav"
@@ -847,7 +858,7 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
       )}
       {extra?.color && <i className="swatch" style={{ background: extra.color }} aria-hidden="true" />}
       <span className="nav-label">{label}</span>
-      {extra?.detail && <small>{extra.detail}</small>}
+      {extra?.effect ? <small className="voice-label">{extra.effect}</small> : extra?.detail && <small>{extra.detail}</small>}
       {extra?.alert && <i className="status-dot is-update" role="img" aria-label={extra.alert} title={extra.alert} />}
     </button>
   );
@@ -872,7 +883,7 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
               onClick: () => openChannel(c.key),
             }),
           )}
-          {navButton("mic", "Mic", { detail: !cable ? undefined : micState !== "on" ? micState : micStatus.running ? shortName(micName ?? "on", mics) : "starting", color: channelColor("mic") })}
+          {navButton("mic", "Mic", { detail: !cable ? undefined : micState !== "on" ? micState : micStatus.running ? shortName(micName ?? "on", mics) : "starting", effect: voice.on && voiceEffect(voice.on).name, color: channelColor("mic") })}
           <span className="nav-rule" aria-hidden="true" />
           {navButton("devices", "Devices", { icon: "devices", current: view === "devices" || view === "ear" || (view === "check" && checking?.from === "devices") })}
           {navButton("plugins", "Plugins", { icon: "plugins", current: view === "plugins" || (view === "check" && checking?.from === "plugins") })}
@@ -913,8 +924,8 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
             onPick={(id) => mic.list.length > 1 && setMicSettings((m) => ({ ...m, chosen: id }))}
           >
             <span className="cap">
-              <span className={`status-dot is-${micOff ? "stopped" : micLive && !micStatus.error ? "running" : "reconnecting"}`} />
-              {micOff ? "Headset off" : micStatus.error ? "Mic failed" : micLive ? "Mic live" : "Mic starting"}
+              <span className={`status-dot is-${micOff ? "stopped" : micLive && !micStatus.error ? (voice.on ? "bypassed" : "running") : "reconnecting"}`} />
+              {micOff ? "Headset off" : micStatus.error ? "Mic failed" : micLive ? (voice.on ? `Mic live as ${voiceEffect(voice.on).name}` : "Mic live") : "Mic starting"}
             </span>
             {micStatus.error && !micOff ? <small>{micStatus.error}</small> : <b className="status-device">{shortName(micName ?? "", mics)}</b>}
           </StatusBlock>
@@ -997,6 +1008,8 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
             </button>
           </div>
         </header>
+
+        {voice.on && <VoiceBanner effect={voice.on} onOff={effectOff} />}
 
         {unreadable && (
           <p className="notice" role="status">
@@ -1214,6 +1227,13 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
             onCableSite={p.mic.openCableSite}
             spectrum={micSpectrum}
             onAnalysing={setMicAnalysing}
+            voice={voice}
+            onEffect={(effect) => {
+              setMicSettings((m) => ({ ...m, effect }));
+              if (voice.on) setVoice(effect);
+            }}
+            onVoice={(on) => setVoice(on ? mic.effect : null)}
+            allowable={() => p.apps.list().then((open) => allowable(open, mic.effectApps))}
           />
         )}
         {view === "devices" && (

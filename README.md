@@ -24,7 +24,7 @@ Game, Media and Chat each have their own volume; you add Media and Chat when you
 
 ![The Mic page: noise removal, pitch and Tune to my voice](docs/images/mic.png)
 
-Remove background noise, change your pitch, and let "Tune to my voice" set the levels from four short takes. Discord and games then use a virtual microphone called EarShotMixer Mic.
+Remove background noise, change your pitch, put on a voice effect for games, and let "Tune to my voice" set the levels from four short takes. Discord and games then use a virtual microphone called EarShotMixer Mic.
 
 ## Know your headset
 
@@ -54,7 +54,7 @@ You need Windows 11 (x64).
 
 If you use Atmos or DTS, turn it on for the EarShotMixer device and off for your headphones.
 
-This page describes the current source. Version 0.3.0 does not yet have the Output volume, the G535 plugin, Detect headset features, the quick controls, settings export or the update check. To get them now, [build from source](docs/development.md).
+This page describes the current source. Version 0.3.0 does not yet have the Output volume, the G535 plugin, Detect headset features, the quick controls, voice effects, settings export or the update check. To get them now, [build from source](docs/development.md).
 
 ## More
 
