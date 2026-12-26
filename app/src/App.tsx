@@ -257,7 +257,7 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
     const over = setTimeout(() => setBackOn(null), 6000);
     return () => clearTimeout(over);
   }, [headsetAway]);
-  const micInUse = pickMic(mic, mics, headsetAway);
+  const micInUse = pickMic({ ...mic, autoSwitch }, mics, headsetAway);
   const micName = mics.find((d) => d.id === micInUse)?.name ?? mic.list.find((m) => m.id === micInUse)?.name;
   const strength = isBroadcast(micName) || !mic.denoise ? 0 : mic.strength;
   useEffect(() => {
@@ -341,7 +341,7 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
   // Off the first output or the first mic, or the mic failing: Windows may have re-detected the device under a new
   // id, which only a fresh list shows. Looked for every 5 s until it is back, not only on a change
   // of error (2026-11-16 council: the first error came before the new id was listed, then none).
-  const searching = (running && !!ordered[0] && activeNow !== ordered[0].id) || (mic.on && (!!micStatus.error || (mic.autoSwitch && micInUse !== (mic.chosen ?? mic.list[0]?.id))));
+  const searching = (running && !!ordered[0] && activeNow !== ordered[0].id) || (mic.on && (!!micStatus.error || (autoSwitch && micInUse !== (mic.chosen ?? mic.list[0]?.id))));
   const relist = useCallback(() => {
     engine.listOutputs().then((d) => setDevices(unchanged(d)), () => {});
     p.mic.listMics().then((m) => setMics(unchanged(m)), () => {});
@@ -1191,6 +1191,8 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
             cable={cable}
             mic={mic}
             inUse={micInUse}
+            autoSwitch={autoSwitch}
+            onAutoSwitch={setAutoSwitch}
             headsets={headsets}
             headsetAway={headsetAway}
             status={micStatus}

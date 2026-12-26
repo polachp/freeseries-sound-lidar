@@ -38,8 +38,6 @@ export interface SavedMic {
   list: { id: string; name: string; icon?: DeviceIcon }[];
   /** One pinned by hand, ahead of the order, until it is unpinned. */
   chosen: string | null;
-  /** Move to the next mic when one goes away. Off: only the first is ever used. */
-  autoSwitch: boolean;
   on: boolean;
   /** Whether background noise is removed; off keeps the strength. */
   denoise: boolean;
@@ -132,7 +130,7 @@ export interface Saved {
   /** Outputs taken off the list that had something set up, so adding one again brings it back. */
   removed: SavedOutput[];
   running: boolean;
-  /** Move between outputs by itself. Off: only the first output is ever used. */
+  /** Move between outputs and between mics by itself. Off: only the first of each is ever used. */
   autoSwitch: boolean;
   /** An output the user picked to play on now, ahead of the order, until they hand it back. */
   chosen: string | null;
@@ -195,7 +193,7 @@ export interface SettingsStore {
   text(unreadable: Unreadable): string;
 }
 
-const EMPTY: Saved = { source: null, outputs: [], removed: [], running: false, autoSwitch: true, chosen: null, hotkeys: true, hotkeyKeys: {}, widget: { on: false, places: [] }, channels: {}, balance: 0, outputFader: { volume: 1, muted: false }, bypass: false, loud: false, library: [], assignments: {}, appPresets: {}, held: {}, dial: true, display: true, screen: DEFAULT_SCREEN, headsetSettings: {}, learned: [], checkHidden: [], batteryAlerts: {}, lowTold: {}, agent: false, agentToken: "", mic: { list: [], chosen: null, autoSwitch: true, on: false, denoise: true, strength: 1, volumeDb: 0, pitch: DEFAULT_PITCH, compressor: DEFAULT_COMPRESSOR, presetName: "Flat", eq: FLAT, library: [] }, updates: { auto: false, checked: 0, latest: null }, unreadable: null };
+const EMPTY: Saved = { source: null, outputs: [], removed: [], running: false, autoSwitch: true, chosen: null, hotkeys: true, hotkeyKeys: {}, widget: { on: false, places: [] }, channels: {}, balance: 0, outputFader: { volume: 1, muted: false }, bypass: false, loud: false, library: [], assignments: {}, appPresets: {}, held: {}, dial: true, display: true, screen: DEFAULT_SCREEN, headsetSettings: {}, learned: [], checkHidden: [], batteryAlerts: {}, lowTold: {}, agent: false, agentToken: "", mic: { list: [], chosen: null, on: false, denoise: true, strength: 1, volumeDb: 0, pitch: DEFAULT_PITCH, compressor: DEFAULT_COMPRESSOR, presetName: "Flat", eq: FLAT, library: [] }, updates: { auto: false, checked: 0, latest: null }, unreadable: null };
 
 /** 0.1.x stored a single route with one global preset. */
 function fromRoute(raw: Record<string, any>): Record<string, any> {
@@ -410,7 +408,8 @@ export function openNow(seen: Record<string, number>, listed: string[]): Record<
 export function migrateMic(raw: Record<string, any>): Partial<SavedMic> {
   // `monitor` ("Hear yourself") was saved until issue #11; "Test mic" now always starts off.
   // `effect` and `effectApps` are from the voice effects, which are gone.
-  const { suppress, device, deviceName, monitor: _, effect: _effect, effectApps: _apps, ...mic } = raw;
+  // `autoSwitch` was a switch of the mic's own until issue #102: off, the mic stayed on a headset that is off while the output moved.
+  const { suppress, device, deviceName, monitor: _, effect: _effect, effectApps: _apps, autoSwitch: _auto, ...mic } = raw;
   if (suppress !== undefined) mic.strength = suppress ? 1 : 0;
   if (!mic.list && isBroadcast(deviceName) && mic.strength === 0) mic.strength = 1; // set by us for that mic, not by the person
   // Until issue #71 the noise removal had no switch, 0 was off; and the mic EQ had a preamp, the same gain as the mic volume beside it.

@@ -1689,7 +1689,7 @@ export function Devices(p: {
           <ul className="group group-below">
             <li>
               <label className="row">
-                <span className="row-title">Switch outputs automatically</span>
+                <span className="row-title">Switch outputs and microphones automatically</span>
                 <input type="checkbox" role="switch" className="switch" checked={p.autoSwitch} onChange={(e) => p.onAutoSwitch(e.target.checked)} />
               </label>
             </li>
@@ -3553,6 +3553,8 @@ export function Mic(p: {
   mic: SavedMic;
   /** The one the mic path uses, or would: first in the list that is there. */
   inUse: string | null;
+  autoSwitch: boolean;
+  onAutoSwitch(enabled: boolean): void;
   headsets: LearnedHeadset[];
   /** The headset's model name while it is switched off: Windows still lists its mic. */
   headsetAway: string | null;
@@ -3649,7 +3651,7 @@ export function Mic(p: {
           onItems={(list) => p.onMic({ ...p.mic, list, chosen: list.some((m) => m.id === p.mic.chosen) ? p.mic.chosen : null, on: p.mic.on && list.length > 0 })}
           chosen={p.mic.chosen}
           selected={p.mic.on ? p.inUse : null}
-          unused={(m) => !p.mic.autoSwitch && m.id !== p.inUse}
+          unused={(m) => !p.autoSwitch && m.id !== p.inUse}
           use="Use this"
           useTitle="Talk into this one now, whatever the order says"
           canUse={p.mic.list.length > 1}
@@ -3659,11 +3661,11 @@ export function Mic(p: {
       <p className="hint hint-below">
         {p.mic.list.length === 0
           ? "Add the microphone you talk into."
-          : pinned && p.mic.autoSwitch
+          : pinned && p.autoSwitch
             ? `You picked ${shortName(nameOf(pinned), mics)} by hand.`
             : p.mic.list.length === 1
             ? available.length > 0 && "Add a second one to fall back on when this one is off or unplugged."
-            : p.mic.autoSwitch
+            : p.autoSwitch
               ? "In your order of preference. When one is switched off or unplugged, the next one goes live by itself."
               : `Only ${shortName(nameOf(pinned ?? p.mic.list[0]), mics)} is used. It never switches by itself.`}
         {pinned && <> <FollowOrder onClick={() => p.onMic({ ...p.mic, chosen: null })} /></>}
@@ -3673,8 +3675,8 @@ export function Mic(p: {
           <ul className="group group-below">
             <li>
               <label className="row">
-                <span className="row-title">Switch microphones automatically</span>
-                <input type="checkbox" role="switch" className="switch" checked={p.mic.autoSwitch} onChange={(e) => p.onMic({ ...p.mic, autoSwitch: e.target.checked })} />
+                <span className="row-title">Switch outputs and microphones automatically</span>
+                <input type="checkbox" role="switch" className="switch" checked={p.autoSwitch} onChange={(e) => p.onAutoSwitch(e.target.checked)} />
               </label>
             </li>
           </ul>
