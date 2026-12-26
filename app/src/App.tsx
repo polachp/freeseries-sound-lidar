@@ -8,14 +8,14 @@ import { unchanged } from "./api";
 import { iconOf } from "./deviceicons";
 import { adoptRenamed, balanceLeft, balancePull, deviceOnline, hasBalance as balanceExists, findVirtualDevice, hardwareName, isBroadcast, isCable, isCableInput, isCableUnnamed, isOldName, isVirtualDevice, lostNames, pickMic, shortName, virtualChannels } from "./devices";
 import { batteryBeside, batteryInFull, batteryOf, inDeviceName, isOff, lowBattery } from "./headset";
-import { BUILTIN } from "./builtin";
+import { BUILTIN, MIC_BUILTIN } from "./builtin";
 import { createAgent } from "./agent";
 import { shareLevels } from "./headroom";
 import { HeadsetCheck } from "./HeadsetCheck";
 import { useScreen } from "./screen";
 import type { AgentHost } from "./agent";
-import { DEFAULT_CHANNEL, DEFAULT_COMPRESSOR, FLAT, changeOutputs, dropRules, editedName, followApps, followOutput, openNow, freeName, keepPlace, keepUnsaved, onThisPc, plannedNoiseRemoval, pushUndo } from "./store";
-import type { NamedPreset, Saved, SavedMic, SavedOutput, SettingsStore, UndoStep } from "./store";
+import { DEFAULT_CHANNEL, DEFAULT_COMPRESSOR, FLAT, changeOutputs, dropRules, editedName, followApps, followOutput, openNow, freeName, keepPlace, keepUnsaved, micSound, onThisPc, plannedNoiseRemoval, pushUndo, withMicSound } from "./store";
+import type { NamedPreset, Saved, SavedMic, SavedOutput, SettingsStore, Sound, UndoStep } from "./store";
 import { levelMatch, skippedText } from "./eqmath";
 import { checkedToday, isNewer } from "./updates";
 import { BatteryChip, BlindTest, Devices, EarTest, Equalizer, Log, Mic, Mixer, Plugins, PresetPicker, Settings, Setup, StatusBlock, channelColor } from "./views";
@@ -315,6 +315,7 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
     return c.muted ? 0 : (c.volume * (1 - balancePull(channelKeys, balance, key))) ** 2;
   };
   const sounds = [...BUILTIN, ...library];
+  const micPresets = [...MIC_BUILTIN, ...mic.library];
   // What the hotkeys and the rules choose from.
   const loadable: NamedPreset[] = [{ name: "Flat", preset: FLAT }, ...sounds];
   const matchDb = comparison ? levelMatch(comparison.presets[0].preset, comparison.presets[1].preset, loud) : null;
@@ -479,21 +480,28 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
     remember(editingChannel.key, sound);
     setMixer({ ...mixer, [editingChannel.key]: { ...sound, preset: next, presetName: editedName(sound.presetName, next) } });
   };
+  // The mic's EQ takes presets like a channel's, under the key "mic", from a list of its own.
+  const soundOf = (key: string): Sound => (key === "mic" ? micSound(mic) : (mixer[key] ?? DEFAULT_CHANNEL));
+  const setSound = (key: string, { presetName, preset, agent }: Sound) => {
+    if (key === "mic") setMicSettings((m) => withMicSound(m, { presetName, preset, agent }));
+    else setMixer((old) => ({ ...old, [key]: { ...(old[key] ?? DEFAULT_CHANNEL), presetName, preset, agent } }));
+  };
+  const presetsOf = (key: string) => (key === "mic" ? { builtin: MIC_BUILTIN, library: mic.library } : { builtin: BUILTIN, library });
+  const changeLibrary = (key: string, change: (old: NamedPreset[]) => NamedPreset[]) => (key === "mic" ? setMicSettings((m) => ({ ...m, library: change(m.library) })) : setLibrary(change));
   /** Takes the last change to a channel's sound, or to the mic's EQ, back. */
   const undo = (key: string) => {
     const steps = undoSteps[key] ?? [];
     const last = steps[steps.length - 1];
     if (!last) return;
     setUndoSteps({ ...undoSteps, [key]: steps.slice(0, -1) });
-    if (key === "mic") setMicSettings((m) => ({ ...m, eq: last.sound.preset }));
-    else setMixer((old) => ({ ...old, [key]: { ...(old[key] ?? DEFAULT_CHANNEL), ...last.sound } }));
+    setSound(key, last.sound);
   };
 
-  /** Loads a whole preset over a channel's sound, from anywhere. A curve tuned by hand and never saved goes into the presets first. */
+  /** Loads a whole preset over a channel's sound or the mic's EQ, from anywhere. A curve tuned by hand and never saved goes into the presets first. */
   const loadPreset = (key: string, { name, preset }: NamedPreset, why = "unsaved", agent?: true) => {
-    setLibrary((old) => keepUnsaved(old, mixer[key] ?? DEFAULT_CHANNEL, why));
-    remember(key, mixer[key] ?? DEFAULT_CHANNEL, true);
-    setMixer((old) => ({ ...old, [key]: { ...(old[key] ?? DEFAULT_CHANNEL), presetName: name, preset, agent } }));
+    changeLibrary(key, (old) => keepUnsaved(old, soundOf(key), why));
+    remember(key, soundOf(key), true);
+    setSound(key, { presetName: name, preset, agent });
   };
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -653,25 +661,25 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
       apps: [...new Set([...(openApps ?? []), ...Object.keys(appPresets)])].map((app) => ({ name: app, open: openApps?.includes(app) ?? false, channel: channels.find((c) => c.key === channelOfApp(app))?.label ?? "", preset: appPresets[app] ?? null })),
       comparison: comparison && { channel: comparison.channel, playing: comparison.playing ? 2 : 1, revealed: comparison.revealed },
     }),
-    preset: findPreset,
+    preset: (name, mic) => (mic ? (micPresets.find((n) => n.name === name)?.preset ?? null) : findPreset(name)),
     startComparison,
     openEarTest: () => setView("ear"),
     endComparison: (keep) => endComparison(keep === null ? null : keep === 1 ? 0 : 1),
     setDevicePreset: (key, name) => activeId && setRule(activeId, key, name),
     setAppPreset: setAppRule,
-    saveCurve: (name, preset) => setLibrary((old) => [...old.filter((n) => n.name !== name), { name, preset }]),
+    saveCurve: (name, preset, mic) => changeLibrary(mic ? "mic" : "main", (old) => [...old.filter((n) => n.name !== name), { name, preset }]),
     setSound: (key, name, preset) => loadPreset(key, { name, preset }, "before agent", true),
     setCompressor: (key, compressor) => setMixer((old) => ({ ...old, [key]: { ...(old[key] ?? DEFAULT_CHANNEL), compressor } })),
     setChatNoiseRemoval: (noiseRemoval) => setMixer((old) => ({ ...old, chat: { ...(old.chat ?? DEFAULT_CHANNEL), noiseRemoval } })),
     usePreset: (key, name) => {
-      const named = loadable.find((n) => n.name === name);
+      const named = (key === "mic" ? [loadable[0], ...micPresets] : loadable).find((n) => n.name === name);
       if (named) loadPreset(key, named, "before agent");
       return !!named;
     },
     savePreset: (key, name) => {
-      const channel = mixer[key] ?? DEFAULT_CHANNEL;
-      setLibrary([...library.filter((n) => n.name !== name), { name, preset: channel.preset }]);
-      setMixer({ ...mixer, [key]: { ...channel, presetName: name, agent: undefined } });
+      const { preset } = soundOf(key);
+      changeLibrary(key, (old) => [...old.filter((n) => n.name !== name), { name, preset }]);
+      setSound(key, { presetName: name, preset });
     },
     // The analyser only runs while someone looks at it; a channel page keeps it on for itself.
     spectrum: async (bands, channel) => {
@@ -695,10 +703,13 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
     },
     mic: async () => {
       const list = (await p.mic.listMics().catch(() => [])).filter((d) => !isCable(d));
-      return { cable: !!cable, on: mic.on, running: micStatus.running, error: micStatus.error, device: list.find((d) => d.id === micInUse)?.name ?? null, devices: list.map((d) => d.name), strength, volumeDb: mic.volumeDb, pitch: mic.pitch, compressor: mic.compressor, eq: mic.eq };
+      return { cable: !!cable, on: mic.on, running: micStatus.running, error: micStatus.error, device: list.find((d) => d.id === micInUse)?.name ?? null, devices: list.map((d) => d.name), strength, volumeDb: mic.volumeDb, pitch: mic.pitch, compressor: mic.compressor, presetName: mic.presetName, eq: mic.eq, presets: micPresets.map((n) => n.name) };
     },
     // Strength 0 is the switch off; the slider keeps its place for when it is switched on again.
-    setMic: ({ strength, ...change }) => setMicSettings((m) => ({ ...m, ...change, ...(strength !== undefined && { denoise: strength > 0, strength: strength || m.strength }) })),
+    setMic: ({ strength, eq, ...change }) => {
+      setMicSettings((m) => ({ ...m, ...change, ...(strength !== undefined && { denoise: strength > 0, strength: strength || m.strength }) }));
+      if (eq) loadPreset("mic", { name: eq.bands.length ? "Agent" : "Flat", preset: eq }, "before agent", eq.bands.length ? true : undefined);
+    },
     micSpectrum: async (bands) => {
       p.mic.setAnalysing(true);
       clearTimeout(micAnalyserOff.current);
@@ -736,17 +747,18 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
     setOpenCorrection(editing?.id);
     setView("devices");
   };
-  /** The preset menu of a channel: the same one on its page and, as `strip`, in the Mixer. */
+  /** The preset menu of a channel or the mic: the same one on its page and, as `strip`, in the Mixer. */
   const presetPicker = (channel: { key: string; label: string }, strip = false) => {
     const { key } = channel;
-    const sound = mixer[key] ?? DEFAULT_CHANNEL;
+    const sound = soundOf(key);
+    const { builtin, library } = presetsOf(key);
     return (
       <PresetPicker
         label={channel.label}
         strip={strip}
         open={pickerOpen === key}
         onOpen={(open) => setPickerOpen(open ? key : null)}
-        builtin={BUILTIN}
+        builtin={builtin}
         library={library}
         current={sound.presetName}
         sound={sound.preset}
@@ -754,10 +766,11 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
         onFlat={() => loadPreset(key, { name: "Flat", preset: FLAT })}
         onImport={async (name, text) => {
           const { preset, skipped } = await engine.parsePreset(text);
-          const named = { name: freeName(library, name), preset };
+          const named = { name: freeName(library, name, builtin), preset: key === "mic" ? { ...preset, preampDb: 0 } : preset };
           loadPreset(key, named);
-          setLibrary((old) => [...old, named]); // a file someone went to get is theirs to keep
-          return skippedText(named.name, skipped);
+          changeLibrary(key, (old) => [...old, named]); // a file someone went to get is theirs to keep
+          const noPreamp = preset.preampDb !== named.preset.preampDb && `The preamp of ${preset.preampDb} dB was left out: Mic volume sets the mic's level.`;
+          return [skippedText(named.name, skipped), noPreamp].filter(Boolean).join(" ") || null;
         }}
         onSave={(name) => {
           const old = library.find((n) => n.name === name);
@@ -766,28 +779,30 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
             setLost({
               text: `Replaced “${name}”.`,
               restore: () => {
-                setLibrary((now) => now.map((n) => (n.name === name ? old : n)));
-                setMixer((now) => ({ ...now, [key]: { ...now[key], presetName: sound.presetName, preset: sound.preset } }));
+                changeLibrary(key, (now) => now.map((n) => (n.name === name ? old : n)));
+                setSound(key, sound);
               },
             });
           else setLost(null);
-          setLibrary([...library.filter((n) => n.name !== name), { name, preset: sound.preset }]);
-          setMixer({ ...mixer, [key]: { ...sound, presetName: name, agent: undefined } });
+          changeLibrary(key, (now) => [...now.filter((n) => n.name !== name), { name, preset: sound.preset }]);
+          setSound(key, { presetName: name, preset: sound.preset });
         }}
         onDelete={(name) => {
           const old = library.find((n) => n.name === name);
           if (!old) return;
           const at = library.indexOf(old);
+          const putBack = () => changeLibrary(key, (now) => [...now.slice(0, at), old, ...now.slice(at)]);
+          changeLibrary(key, (now) => now.filter((n) => n.name !== name));
+          if (key === "mic") return setLost({ text: `Deleted “${name}”.`, restore: putBack }); // no rule loads a mic preset
           const rules = outputs;
           const appRules = appPresets;
-          setLibrary(library.filter((n) => n !== old));
           setOutputs(dropRules(outputs, name));
           setRemoved(dropRules(removed, name));
           setAppPresets(Object.fromEntries(Object.entries(appPresets).filter(([, n]) => n !== name)));
           setLost({
             text: `Deleted “${name}”.`,
             restore: () => {
-              setLibrary((now) => [...now.slice(0, at), old, ...now.slice(at)]);
+              putBack();
               setOutputs((now) => now.map((o) => ({ ...o, presets: rules.find((r) => r.id === o.id)?.presets ?? o.presets })));
               setAppPresets((now) => ({ ...appRules, ...now }));
               setHeld(held); // a game open now still goes back to the sound from before it
@@ -799,15 +814,21 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
           if (back) lost?.restore();
           setLost(null);
         }}
-        onDevices={toDevices}
-        device={activeId ? { name: nameOf(activeId), rule: outputs.find((o) => o.id === activeId)?.presets?.[key] ?? null } : null}
-        onRule={(name) => activeId && setRule(activeId, key, name)}
-        apps={{
-          open: openApps && openApps.filter((app) => channelOfApp(app) === key),
-          rules: Object.entries(appPresets).filter(([app]) => channelOfApp(app) === key),
-        }}
-        onAppRule={setAppRule}
-        onCompare={(a, b) => startComparison(key, a, b)}
+        channel={
+          key === "mic"
+            ? undefined
+            : {
+                onDevices: toDevices,
+                device: activeId ? { name: nameOf(activeId), rule: outputs.find((o) => o.id === activeId)?.presets?.[key] ?? null } : null,
+                onRule: (name) => activeId && setRule(activeId, key, name),
+                apps: {
+                  open: openApps && openApps.filter((app) => channelOfApp(app) === key),
+                  rules: Object.entries(appPresets).filter(([app]) => channelOfApp(app) === key),
+                },
+                onAppRule: setAppRule,
+                onCompare: (a, b) => startComparison(key, a, b),
+              }
+        }
       />
     );
   };
@@ -910,6 +931,11 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
               </>
             ) : view === "check" && checking ? (
               `Check ${checking.name}`
+            ) : view === "mic" ? (
+              <>
+                <i className="swatch" style={{ background: channelColor("mic") }} aria-hidden="true" />
+                Mic
+              </>
             ) : (
               TITLES[view]
             )}
@@ -949,6 +975,7 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
               </div>
             </>
           )}
+          {view === "mic" && cable && presetPicker({ key: "mic", label: "Mic" })}
           {view === "mic" && cable && (
             <label className="toolbar-switch">
               <span className={`cap${micState === "on" && micStatus.running ? " is-live" : ""}`}>
@@ -1171,9 +1198,11 @@ function Main(p: AppProps & { /** The file these settings were just imported fro
             inputLevel={p.mic.inputLevel}
             reduction={p.mic.reduction}
             onMic={(next) => {
-              if (next.eq !== mic.eq) remember("mic", { presetName: "", preset: mic.eq });
-              setMicSettings(next);
+              if (next.eq === mic.eq) return setMicSettings(next);
+              remember("mic", micSound(mic));
+              setMicSettings({ ...next, presetName: editedName(mic.presetName, next.eq) });
             }}
+            onBrowsePresets={() => setPickerOpen("mic")}
             onUndoEq={undoSteps.mic?.length ? () => undo("mic") : null}
             listenOn={listening ? nameOf(listening) : null}
             testing={micTesting}

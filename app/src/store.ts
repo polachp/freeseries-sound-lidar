@@ -51,7 +51,13 @@ export interface SavedMic {
   compressor: Compressor;
   /** The threshold and ratio the voice setup set when Keep was pressed last, so the slider can say "Your voice". Missing before issue #22. */
   voice?: { thresholdDb: number; ratio: number };
+  /** The EQ's preset, as a channel's `presetName`. Presets hold the EQ only: loading one leaves everything above alone. */
+  presetName: string;
   eq: Preset;
+  /** As a channel's. */
+  agent?: true;
+  /** The mic's own presets, apart from the channels': what suits headphones doesn't suit a voice. Their preamp is 0. */
+  library: NamedPreset[];
 }
 
 /** A fader and its Mute. Volume is the slider position, 0 to 1. */
@@ -81,6 +87,8 @@ export const keepPlace = (places: WidgetPlace[], place: WidgetPlace) => [...plac
 export const FLAT: Preset = { preampDb: 0, bands: [] };
 /** Off, but set to something you can hear when it is switched on. */
 export const DEFAULT_PITCH: MicPitch = { on: false, cents: -50 };
+/** The pitch's range in cents, for the slider, the agent and saved settings; effects.rs holds the same numbers. */
+export const PITCH_LIMITS = [-100, 100] as const;
 /** "Soften loud sounds" at 50 % (micsetup.ts) and Boost +5 dB; effects.rs holds the same numbers. */
 export const DEFAULT_COMPRESSOR: Compressor = { on: false, thresholdDb: -24, ratio: 2.5, attackMs: 5, releaseMs: 120, makeupDb: 5 };
 /** The defaults until issue #22. */
@@ -187,7 +195,7 @@ export interface SettingsStore {
   text(unreadable: Unreadable): string;
 }
 
-const EMPTY: Saved = { source: null, outputs: [], removed: [], running: false, autoSwitch: true, chosen: null, hotkeys: true, hotkeyKeys: {}, widget: { on: false, places: [] }, channels: {}, balance: 0, outputFader: { volume: 1, muted: false }, bypass: false, loud: false, library: [], assignments: {}, appPresets: {}, held: {}, dial: true, display: true, screen: DEFAULT_SCREEN, headsetSettings: {}, learned: [], checkHidden: [], batteryAlerts: {}, lowTold: {}, agent: false, agentToken: "", mic: { list: [], chosen: null, autoSwitch: true, on: false, denoise: true, strength: 1, volumeDb: 0, pitch: DEFAULT_PITCH, compressor: DEFAULT_COMPRESSOR, eq: FLAT }, updates: { auto: false, checked: 0, latest: null }, unreadable: null };
+const EMPTY: Saved = { source: null, outputs: [], removed: [], running: false, autoSwitch: true, chosen: null, hotkeys: true, hotkeyKeys: {}, widget: { on: false, places: [] }, channels: {}, balance: 0, outputFader: { volume: 1, muted: false }, bypass: false, loud: false, library: [], assignments: {}, appPresets: {}, held: {}, dial: true, display: true, screen: DEFAULT_SCREEN, headsetSettings: {}, learned: [], checkHidden: [], batteryAlerts: {}, lowTold: {}, agent: false, agentToken: "", mic: { list: [], chosen: null, autoSwitch: true, on: false, denoise: true, strength: 1, volumeDb: 0, pitch: DEFAULT_PITCH, compressor: DEFAULT_COMPRESSOR, presetName: "Flat", eq: FLAT, library: [] }, updates: { auto: false, checked: 0, latest: null }, unreadable: null };
 
 /** 0.1.x stored a single route with one global preset. */
 function fromRoute(raw: Record<string, any>): Record<string, any> {
@@ -219,6 +227,9 @@ export function migrate(stored: Record<string, any>): Partial<Saved> {
   return { ...raw, channels, outputs: old.map((o) => ({ id: o.id, name: o.name, correction: o.correction })) };
 }
 
+export const micSound = (mic: SavedMic): Sound => ({ presetName: mic.presetName, preset: mic.eq, agent: mic.agent });
+export const withMicSound = (mic: SavedMic, { presetName, preset, agent }: Sound): SavedMic => ({ ...mic, presetName, eq: preset, agent });
+
 /** What a channel's preset is called once its curve is `next`: a hand-made change shows, from Flat too. */
 export const editedName = (was: string, next: Preset) => (!next.bands.length && !next.preampDb ? "Flat" : was.endsWith(" (edited)") ? was : `${was} (edited)`);
 
@@ -227,17 +238,19 @@ export const nameCustomFlat = (channels: Record<string, SavedChannel>) =>
   Object.fromEntries(Object.entries(channels).map(([key, c]) => [key, c.presetName === "Flat" ? { ...c, presetName: editedName("Flat", c.preset) } : c]));
 
 /** Names a preset of one's own can't have: a lookup by name finds the built-in first, and "(edited)" means unsaved. */
-export const reservedName = (name: string) => / \(edited\)$/.test(name) || ["Flat", ...BUILTIN.map((n) => n.name)].some((n) => n.toLowerCase() === name.toLowerCase());
+export const reservedName = (name: string, builtin = BUILTIN) => / \(edited\)$/.test(name) || ["Flat", ...builtin.map((n) => n.name)].some((n) => n.toLowerCase() === name.toLowerCase());
 
 /** `name`, or "name 2", "name 3" when it is taken. */
-export function freeName(library: NamedPreset[], name: string): string {
+export function freeName(library: NamedPreset[], name: string, builtin = BUILTIN): string {
   let free = name;
-  for (let i = 2; reservedName(free) || library.some((n) => n.name === free); i++) free = `${name.replace(/ \(edited\)$/, "")} ${i}`;
+  for (let i = 2; reservedName(free, builtin) || library.some((n) => n.name === free); i++) free = `${name.replace(/ \(edited\)$/, "")} ${i}`;
   return free;
 }
 
+/** What a preset loads over: a channel's sound, or the mic's EQ. */
+export type Sound = Pick<SavedChannel, "presetName" | "preset" | "agent">;
 /** A sound to go back to. */
-export type UndoStep = { sound: Pick<SavedChannel, "presetName" | "preset" | "agent">; at: number; load: boolean };
+export type UndoStep = { sound: Sound; at: number; load: boolean };
 const GESTURE_MS = 700;
 
 /**
@@ -275,7 +288,7 @@ export const ownNames = (library: NamedPreset[]) => library.map((n) => (reserved
  * Takes a free name, so it never overwrites. The same library when there is nothing to keep.
  * An agent's curve is kept too, except from the agent itself: it tunes in many small steps.
  */
-export function keepUnsaved(library: NamedPreset[], channel: SavedChannel, why: string): NamedPreset[] {
+export function keepUnsaved(library: NamedPreset[], channel: Sound, why: string): NamedPreset[] {
   const same = JSON.stringify(channel.preset);
   const unsaved = channel.presetName.endsWith(" (edited)") || (channel.agent && why !== "before agent");
   if (!unsaved || library.some((n) => JSON.stringify(n.preset) === same)) return library;
@@ -405,6 +418,10 @@ export function migrateMic(raw: Record<string, any>): Partial<SavedMic> {
     mic.volumeDb = Math.round(Math.min(12, Math.max(-12, (mic.volumeDb ?? 0) + mic.eq.preampDb)) * 10) / 10;
     mic.eq = { ...mic.eq, preampDb: 0 };
   }
+  // Until issue #94 the pitch went from -300 to +300.
+  if (mic.pitch) mic.pitch = { ...mic.pitch, cents: Math.min(PITCH_LIMITS[1], Math.max(PITCH_LIMITS[0], mic.pitch.cents)) };
+  // Until issue #93 the mic had no presets: a curve from then is unsaved, so loading a preset keeps it first.
+  if (mic.eq && (mic.presetName ?? "Flat") === "Flat") mic.presetName = editedName("Flat", mic.eq);
   if (mic.list) return mic;
   return { ...mic, list: device ? [{ id: device, name: deviceName ?? "" }] : [] };
 }
@@ -492,7 +509,7 @@ export function importSettings(text: string): Saved {
   const all = (values: object, example: unknown) => isLike(Object.values(values).filter((v) => v != null), [example]);
   const devices = [...next.outputs, ...next.removed];
   const fine =
-    isLike(next, { ...EMPTY, outputs: [device], removed: [device], library: [named], screen: {}, mic: { ...EMPTY.mic, list: [device], eq: preset } }) &&
+    isLike(next, { ...EMPTY, outputs: [device], removed: [device], library: [named], screen: {}, mic: { ...EMPTY.mic, list: [device], eq: preset, library: [named] } }) &&
     all(devices.map((d) => d.correction), named) &&
     all(devices.map((d) => d.presets), {}) &&
     all(devices.map((d) => d.earTest), { date: "", points: [{}] }) &&
@@ -515,7 +532,7 @@ export function settingsSummary(s: Saved): string {
   const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
   const rules = new Set([...Object.keys(s.assignments), ...Object.keys(s.appPresets)]).size;
   const corrections = [...s.outputs, ...s.removed].filter((o) => o.correction).length;
-  return `${count(s.library.length, "preset")}, ${count(corrections, "headphone correction")}, ${count(rules, "app rule")}, ${count(s.outputs.length, "output")} and ${count(s.mic.list.length, "mic")}.`;
+  return `${count(s.library.length + s.mic.library.length, "preset")}, ${count(corrections, "headphone correction")}, ${count(rules, "app rule")}, ${count(s.outputs.length, "output")} and ${count(s.mic.list.length, "mic")}.`;
 }
 
 export function localSettings(key = "freeseries"): SettingsStore {

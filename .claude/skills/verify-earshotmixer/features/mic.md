@@ -6,6 +6,8 @@ Turn the cleaned-up mic on, or be told VB-CABLE is missing.
 
 - `mic-on` adds a microphone and switches it on: "Live in EarShotMixer Mic".
 - `mic-effects` switches the pitch and the compressor on, moves a slider and finds both again after a restart; Pitch switched off keeps its value.
+- `mic-presets` loads a curve from before the mic had presets as "Flat (edited)", keeps it when a built-in replaces it, then saves, deletes, undoes and reloads a preset, and finds the mic's list and the channels' apart. The menu has no app, device or blind-test parts.
+- `mic-presets-agent` lets an agent set the mic EQ, load and save a mic preset: the curve made by hand comes back with Undo and is in the list as "(before agent)".
 - `mic-rows` checks the three one-row sliders: their order, the values in words, the noise switch keeping its strength over a restart, and a double-click on each.
 - `mic-migrate` loads settings from before the noise switch and with a mic preamp: noise at 0 is switched off, the preamp is in Mic volume.
 - `mic-nocable` offers VB-CABLE and shows no switch.

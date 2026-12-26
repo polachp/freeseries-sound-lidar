@@ -273,7 +273,7 @@ export interface AutoEqApi {
   fetchPreset(entry: AutoEqEntry): Promise<string>;
 }
 
-/** Shifts the voice up or down, -300 to +300 cents (hundredths of a semitone). */
+/** Shifts the voice up or down, -100 to +100 cents (hundredths of a semitone). */
 export interface MicPitch { on: boolean; cents: number }
 /** Evens a sound out, on the mic and on each channel: above `thresholdDb` it is turned down by `ratio`, then everything is lifted by `makeupDb`. Ranges are held in effects.rs. */
 export interface Compressor { on: boolean; thresholdDb: number; ratio: number; attackMs: number; releaseMs: number; makeupDb: number }
