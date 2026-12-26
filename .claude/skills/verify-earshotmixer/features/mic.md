@@ -12,7 +12,6 @@ Turn the cleaned-up mic on, or be told VB-CABLE is missing.
 - `mic-migrate` loads settings from before the noise switch and with a mic preamp: noise at 0 is switched off, the preamp is in Mic volume.
 - `mic-nocable` offers VB-CABLE and shows no switch.
 - `mic-test` starts and stops Test mic, finds it off after leaving the page and after a reload, and measures that the row stays in view under the toolbar at the Mic EQ. `mic-test-nooutput` shows it disabled without an output.
-- `voice-effect` selects an effect (nothing goes on), switches it on, finds the banner on every page, and after a restart the selection but no effect. `voice-effect-apps` lets apps open the mic (`window.voice.open(name, exe)`): an allowed one changes nothing, another ends the effect or keeps it off. `voice-effect-setup` ends "Tune to my voice". `voice-tag` is the window over the others (`/?tag`, `/?tag=off`).
 - `mic-column` measures that every panel on the page shares its edges and every slider and the meter line up (`getBoundingClientRect`), and that switching Pitch on doesn't move its panel.
 - `advanced-mic` opens Advanced under Loudness equalization (compressor), moves Reaction, sees "(changed)", and Reset brings it back.
 - `reset-mic` changes the pitch and the compressor; a double-click and Reset put them back without switching it off or touching the mic volume.
@@ -32,7 +31,6 @@ Preconditions: none for `mic-nocable`; `mic` starts audio first.
 
 - `journeys mic`
 - `journeys mic-effects`
-- `journeys voice-effect voice-effect-apps voice-effect-setup voice-tag`
 - `journeys mic-nocable`
 - `journeys loudness-mic`
 - `journeys mic-setup mic-setup-cancel mic-setup-undo` (about a minute and a half: the takes run in real time)

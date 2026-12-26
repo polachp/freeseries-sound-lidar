@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <!-- The tray icon while a voice effect is on: the app's icon (freeseries.svg) in amber. Rendered to voice-effect.png, 64 px. -->
-  <rect x="24" y="24" width="976" height="976" rx="224" fill="#ffb020"/>
-  <path d="M136 664H250C392 664 398 336 512 336S632 664 774 664H888" fill="none" stroke="#111214" stroke-width="88" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="512" cy="336" r="108" fill="#111214" stroke="#ffb020" stroke-width="40"/>
-</svg>

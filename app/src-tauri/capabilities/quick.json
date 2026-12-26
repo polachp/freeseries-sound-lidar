@@ -1,11 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "quick",
-  "description": "The tray flyout, the desktop widget and the voice effect's tag: events to and from the main window, dragging, Escape",
+  "description": "The tray flyout and the desktop widget: events to and from the main window, dragging, Escape",
   "windows": [
     "flyout",
-    "widget",
-    "tag"
+    "widget"
   ],
   "permissions": [
     "core:event:default",

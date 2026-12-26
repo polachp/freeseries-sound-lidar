@@ -312,9 +312,6 @@ The same level stands under the headset's icon wherever a device is a button or 
 
 A headset that is off but still in use (switching is off, or there is nothing else) is never green: the sidebar says "Headset off" with a Faint dot, its row in Devices or Mic has a 3px Faint bar on the left and a grey "Headset off" badge, its quick tile the same Faint bar, and the mic switch says "Headset off".
 
-### Voice effect (Mic)
-A card under the mic test, two rows: "Voice effect", the state in Dim, a 180px dropdown and a switch; then the allowed apps and "Change", which opens the list in the card. The dropdown opens a 320px listbox in the preset picker's look: icon, name, a few words. It only selects. While an effect is on it is solid Amber with Ground text wherever it shows, and nothing else is a solid Amber bar: the dropdown, a banner under the toolbar on every page (24px icon, 15px/600, "Turn off" in Ground), a label in the Mic rail row, the quick controls' mic button, the tray icon, and the tag, a 330x48 window at the top of the screen over everything else. The tag turns Raise with Ink text for 5 s when an app ended the effect.
-
 ### Quick controls
 The flyout over the tray icon and the desktop widget are windows exactly as large as their content (`Quick.tsx`): Surface fill, Line 2 border, 8px radius (what Windows 11 cuts the window to). A 34px header over a Line rule: the app icon (18px), the name (12px/600) and a 24px gear that opens the app. Then the outputs and the mics as tiles (Raise, Line 2 border, 6px radius, icon in Dim); names, state and faults are in the tooltips. The device in use takes the look of its row in Devices: a 3px green bar on the left, the 9% tint, a 35% green border, a green icon, and a small tick in the corner. An offline device is at 40%; a fault has a Red border, icon and "!".
 

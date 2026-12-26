@@ -18,8 +18,6 @@ export interface QuickState {
   mic: QuickRow;
   /** null when there is no cable or no microphone picked: nothing to switch on. */
   micOn: boolean | null;
-  /** The voice effect others hear, by name. */
-  effect: string | null;
 }
 
 /** `chosen` and then the order say which device should be in use; when that one is offline, the row says so. */

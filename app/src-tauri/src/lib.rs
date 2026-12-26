@@ -3,7 +3,6 @@ mod autostart;
 mod handback;
 mod legacy;
 mod quick;
-mod voice;
 mod setup;
 
 use autostart::{Autostart, TaskScheduler};
@@ -467,17 +466,6 @@ struct MicSnapshot {
     error: Option<String>,
 }
 
-impl Mic {
-    /// The cable's input the voice goes into. None while the mic is off.
-    fn cable(&self) -> Option<String> {
-        self.0.state.lock().unwrap().route.as_ref().map(|(_, into, _)| into.clone())
-    }
-
-    fn set_effect(&self, effect: Option<freeseries::voicefx::VoiceEffect>) {
-        self.0.settings.effect.set(effect);
-    }
-}
-
 const MIC_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Opens the mic path for the stored route, or closes it when there is none.
@@ -788,8 +776,7 @@ fn follow_engine(app: tauri::AppHandle, state_file: std::path::PathBuf) {
                     let _ = app.notification().builder().title("EarShotMixer").body(problem.as_str()).show();
                 }
             }
-            let effect = app.state::<voice::Voice>().on().map(|e| format!("Voice effect on: {}", e.label()));
-            let problems: Vec<String> = [effect, output_problem, mic_problem].into_iter().flatten().collect();
+            let problems: Vec<String> = [output_problem, mic_problem].into_iter().flatten().collect();
             let text = std::iter::once(app.package_info().name.clone()).chain(problems.iter().cloned()).collect::<Vec<_>>().join("
 ");
             if text != tooltip {
@@ -935,7 +922,6 @@ pub fn run() {
         .manage(learned)
         .manage(Check::default())
         .manage(Mic::default())
-        .manage(voice::Voice::default())
         .manage(Hotkeys::default())
         .invoke_handler(tauri::generate_handler![
             list_outputs,
@@ -1005,10 +991,7 @@ pub fn run() {
             open_cable_site,
             quick::fit_quick,
             quick::open_app,
-            quick::set_widget,
-            voice::voice_state,
-            voice::set_voice_allowed,
-            voice::set_voice_effect
+            quick::set_widget
         ])
         .setup(move |app| {
             let _ = events.set(app.handle().clone());
